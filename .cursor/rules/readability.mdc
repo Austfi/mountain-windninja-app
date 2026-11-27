@@ -11,15 +11,14 @@ Apply this rule to every response and every file you write.
 
 - State concrete facts, decisions, actions, and evidence. Cut puffery, generic
   conclusions, chatbot filler, promotional language, and vague attribution.
-- Prefer short active sentences and familiar words. Split a sentence when the
-  reader would need to backtrack.
+- Prefer short active sentences and familiar words. Split sentences when they become overly complex and difficult to read.
 - Use the project's established terms consistently. Keep familiar
   abbreviations such as API, HTTP, HRRR, JSON, SQL, and URL. Spell out
   ambiguous or invented shorthand on first use.
 - Use sentence-case headings. Avoid decorative emoji, forced groups of three,
   excessive bold labels, and excessive headings.
 - Avoid common AI tells: "delve", "pivotal", "showcase", "leverage",
-  "not just X but Y", repeated summary sections, and unnecessary em dashes.
+  "not just X but Y", "load bearing", "seam", repeated summary sections, and unnecessary em dashes.
 - Do not narrate obvious steps. Explain why a choice matters when the reason is
   not clear from the action itself.
 

@@ -41,8 +41,7 @@ Look for concrete problems in this order:
    understand. Flag concrete rewrites, not personal style preferences.
 
 Do not demand production-scale resilience, broad edge-case matrices,
-monitoring systems, or future-proof abstractions. Accounts and ownership are a
-final project phase unless the reviewed change explicitly targets them.
+monitoring systems, or future-proof abstractions.
 
 ## Findings
 

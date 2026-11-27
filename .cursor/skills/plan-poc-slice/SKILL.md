@@ -33,7 +33,7 @@ Identify:
 - the evidence that will prove the slice works.
 
 Do not add production-scale abstractions, exhaustive edge handling, or a new
-service merely because a later phase may need them.
+service due to speculation about future needs or hypothetical risks. Focus on the concrete single slice at hand.
 
 ## 3. Choose verification by cost
 
@@ -41,9 +41,7 @@ Use the cheapest evidence that can fail for the right reason:
 
 - documentation or configuration: targeted inspection and consistency search;
 - backend logic: focused pytest, then Ruff or Mypy when relevant;
-- frontend logic: ESLint and TypeScript build, plus a focused manual smoke for
-  user-visible behavior;
-- pipeline behavior: the narrow mocked lifecycle test that owns the decision;
+- frontend logic: ESLint and TypeScript build, plus intructions for a focused manual smoke test by the user, for user-visible behavior;
 - network, terrain, Docker, or solver behavior: opt-in integration only when
   the boundary itself changed or the user requests it.
 
@@ -52,7 +50,7 @@ Use the cheapest evidence that can fail for the right reason:
 Use a subagent only when separate context will improve the plan. Before each
 launch, assess complexity, risk, and expected context size. Inspect the models
 available in the current session and choose the cheapest capable model and
-supported reasoning effort. Inheriting the parent model is valid only after
+supported reasoning effort for the task at hand. Inheriting the parent model is valid only after
 that assessment. State the reason for the choice in the subagent prompt.
 
 Use stronger reasoning for ambiguous architecture, persistence, concurrency,

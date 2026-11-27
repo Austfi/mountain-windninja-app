@@ -19,6 +19,7 @@ Choose tests after inspecting the changed behavior and nearby coverage.
   in pass-through endpoints, wrappers, or orchestration code.
 - Avoid tests that only assert mock wiring, log text, dataclass storage, or
   unchanged error propagation.
+- Never add tests that "pin" temporary state that we are going to change in later phases of the project implementation.
 - Keep fixtures valid and realistic except for the one condition under test.
   Never weaken production validation to accommodate an impossible fixture.
 - Add cheap guards for important assumptions and failure states. Do not build

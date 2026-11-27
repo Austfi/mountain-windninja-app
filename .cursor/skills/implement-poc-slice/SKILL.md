@@ -39,7 +39,7 @@ At minimum, run the checks relevant to the changed layer:
 
 - backend: focused `pytest`, `ruff check`, and `mypy` as applicable;
 - frontend: `npm run lint` and `npm run build`;
-- user-visible behavior: a focused local smoke through `./launch` when
+- for user-visible behavior: provide instructions to guide the user a focused local smoke-test through `./launch` when
   practical;
 - terrain, network, Docker, and solver: opt-in integrations only when those
   boundaries changed or the user asked for them.

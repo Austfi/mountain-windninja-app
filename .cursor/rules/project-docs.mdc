@@ -15,9 +15,6 @@ alwaysApply: false
 - Phase reports are dated design records. Preserve useful decisions and
   historical evidence. Correct claims that now misstate current behavior, but
   do not turn each report into another live roadmap.
-- Avoid exact test counts and other totals that drift unless the number itself
-  is important evidence and includes a date.
-- Update or remove stale text instead of appending a contradictory status
-  section.
-- Distinguish local, mocked, and deployed end-to-end behavior. Name the evidence
-  that supports a completion claim.
+- Avoid exact test counts and other fragile documentation that tends to drift. Documentation should be written to remain as evergreen as practicable.
+- Always update or remove stale text instead of appending contradictory text.
+- Distinguish local, mocked, and deployed end-to-end behavior.
