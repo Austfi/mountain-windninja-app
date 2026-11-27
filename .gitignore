@@ -158,6 +158,9 @@ dist
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
+frontend/wind-visualization-snapshots/*.json
+frontend/wind-visualization-snapshots/.last-ordinal
+!frontend/wind-visualization-snapshots/.gitkeep
 
 # ========== Solver / WindNinja ==========
 runtime/

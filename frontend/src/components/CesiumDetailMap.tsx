@@ -1,4 +1,10 @@
-import { useMemo, useRef, useCallback } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Viewer, Entity, RectangleGraphics, PointGraphics } from "resium";
 import {
   Cartesian3,
@@ -14,6 +20,14 @@ import {
   DOMAIN_OUTLINE_COLOR,
   PIN_COLOR,
 } from "@/lib/cesium-utils";
+import {
+  getWindDiagnosticObjectId,
+  markWindSceneMutation,
+  noteWindPostRender,
+  recordWindDiagnosticEvent,
+  setWindTileLoadCount,
+  updateWindDiagnosticContext,
+} from "@/lib/wind-visualization-diagnostics";
 
 interface CesiumDetailMapProps {
   latitude: number;
@@ -29,10 +43,32 @@ export default function CesiumDetailMap({
   onViewerReady,
 }: CesiumDetailMapProps) {
   const viewerRef = useRef<CesiumViewer>(null);
+  const [diagnosticViewer, setDiagnosticViewer] =
+    useState<CesiumViewer | null>(null);
 
-  const viewerCallback = useCallback(
-    (viewer: CesiumViewer | null) => {
-      if (!viewer) return;
+  const viewerRefCallback = useCallback(
+    (ref: { cesiumElement?: CesiumViewer } | null) => {
+      const viewer = ref?.cesiumElement ?? null;
+      if (viewerRef.current === viewer) return;
+
+      const previousViewer = viewerRef.current;
+      viewerRef.current = viewer;
+      if (import.meta.env.DEV) {
+        setDiagnosticViewer(viewer);
+        recordWindDiagnosticEvent("viewer.ref-change", {
+          previousViewerId: previousViewer
+            ? getWindDiagnosticObjectId(previousViewer, "viewer")
+            : null,
+          viewerId: viewer
+            ? getWindDiagnosticObjectId(viewer, "viewer")
+            : null,
+          attached: viewer !== null,
+        });
+      }
+      if (!viewer) {
+        onViewerReady?.(null);
+        return;
+      }
 
       viewer.camera.flyTo({
         destination: Cartesian3.fromDegrees(longitude, latitude, 30_000),
@@ -44,10 +80,110 @@ export default function CesiumDetailMap({
         duration: 0,
       });
 
+      if (import.meta.env.DEV) {
+        const camera = readCameraState(viewer);
+        updateWindDiagnosticContext({ camera });
+        markWindSceneMutation("viewer.initial-camera", {
+          viewerId: getWindDiagnosticObjectId(viewer, "viewer"),
+          camera,
+        });
+      }
       onViewerReady?.(viewer);
     },
     [latitude, longitude, onViewerReady],
   );
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+
+    recordWindDiagnosticEvent("viewer.component-mount", {
+      latitude,
+      longitude,
+      sizeKm,
+    });
+    return () => {
+      recordWindDiagnosticEvent("viewer.component-unmount", {
+        viewerId: viewerRef.current
+          ? getWindDiagnosticObjectId(viewerRef.current, "viewer")
+          : null,
+      });
+    };
+  }, [latitude, longitude, sizeKm]);
+
+  useEffect(() => {
+    if (!import.meta.env.DEV || !diagnosticViewer) return;
+
+    const viewerId = getWindDiagnosticObjectId(
+      diagnosticViewer,
+      "viewer",
+    );
+    recordWindDiagnosticEvent("viewer.listeners-added", {
+      viewerId,
+      camera: readCameraState(diagnosticViewer),
+    });
+
+    const removeMoveStart =
+      diagnosticViewer.camera.moveStart.addEventListener(() => {
+        markWindSceneMutation("camera.move-start", {
+          viewerId,
+          camera: readCameraState(diagnosticViewer),
+        });
+      });
+    const removeMoveEnd =
+      diagnosticViewer.camera.moveEnd.addEventListener(() => {
+        updateWindDiagnosticContext({
+          camera: readCameraState(diagnosticViewer),
+        });
+        markWindSceneMutation("camera.move-end", {
+          viewerId,
+          camera: readCameraState(diagnosticViewer),
+        });
+      });
+    const removeTileLoad =
+      diagnosticViewer.scene.globe.tileLoadProgressEvent.addEventListener(
+        (tileLoadCount) => {
+          setWindTileLoadCount(tileLoadCount, { viewerId });
+        },
+      );
+    const removeTerrainError =
+      diagnosticViewer.terrainProvider.errorEvent.addEventListener(
+        (error) => {
+          recordWindDiagnosticEvent("terrain.provider-error", {
+            viewerId,
+            message: error.message,
+            x: error.x,
+            y: error.y,
+            level: error.level,
+            timesRetried: error.timesRetried,
+            retry: error.retry,
+          });
+        },
+      );
+    const removePostRender =
+      diagnosticViewer.scene.postRender.addEventListener(() => {
+        noteWindPostRender({
+          viewerId,
+          camera: readCameraState(diagnosticViewer),
+        });
+      });
+
+    markWindSceneMutation("viewer.listeners-ready", {
+      viewerId,
+      camera: readCameraState(diagnosticViewer),
+    });
+
+    return () => {
+      removeMoveStart();
+      removeMoveEnd();
+      removeTileLoad();
+      removeTerrainError();
+      removePostRender();
+      setWindTileLoadCount(0, { viewerId });
+      recordWindDiagnosticEvent("viewer.listeners-removed", {
+        viewerId,
+      });
+    };
+  }, [diagnosticViewer]);
 
   const pinPosition = useMemo(
     () => Cartesian3.fromDegrees(longitude, latitude),
@@ -61,11 +197,7 @@ export default function CesiumDetailMap({
 
   return (
     <Viewer
-      ref={(ref) => {
-        (viewerRef as React.MutableRefObject<CesiumViewer | null>).current =
-          ref?.cesiumElement ?? null;
-        viewerCallback(ref?.cesiumElement ?? null);
-      }}
+      ref={viewerRefCallback}
       terrainProvider={terrainProvider}
       timeline={false}
       animation={false}
@@ -102,4 +234,23 @@ export default function CesiumDetailMap({
       </Entity>
     </Viewer>
   );
+}
+
+function readCameraState(viewer: CesiumViewer): {
+  longitude: number;
+  latitude: number;
+  altitude: number;
+  heading: number;
+  pitch: number;
+  roll: number;
+} {
+  const position = viewer.camera.positionCartographic;
+  return {
+    longitude: CesiumMath.toDegrees(position.longitude),
+    latitude: CesiumMath.toDegrees(position.latitude),
+    altitude: position.height,
+    heading: CesiumMath.toDegrees(viewer.camera.heading),
+    pitch: CesiumMath.toDegrees(viewer.camera.pitch),
+    roll: CesiumMath.toDegrees(viewer.camera.roll),
+  };
 }

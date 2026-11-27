@@ -20,12 +20,12 @@ import { SaveLocationButton } from "@/components/SavedLocations";
 import type { SelectedLocation } from "@/types/map";
 
 const forecastSchema = z.object({
-  size_km: z.coerce.number().min(1).max(50),
+  size_km: z.number().min(1).max(50),
   forecast_start: z.string().min(1, "Forecast start is required"),
-  duration_hours: z.coerce.number().int().min(1).max(48),
+  duration_hours: z.number().int().min(1).max(48),
   weather_model: z.enum(["hrrr"]),
   solver_type: z.enum(["mass_conservation", "momentum"]),
-  output_wind_height: z.coerce.number().min(0.1).max(100),
+  output_wind_height: z.number().min(0.1).max(100),
 });
 
 type ForecastFormValues = z.infer<typeof forecastSchema>;
@@ -131,6 +131,7 @@ export default function ForecastForm({
             step={1}
             className="h-2 flex-1 cursor-pointer appearance-none rounded-full bg-secondary accent-primary"
             {...register("size_km", {
+              valueAsNumber: true,
               onChange: (e) => onDomainSizeChange(Number(e.target.value)),
             })}
           />
@@ -171,7 +172,7 @@ export default function ForecastForm({
             max={48}
             step={1}
             className="h-2 flex-1 cursor-pointer appearance-none rounded-full bg-secondary accent-primary"
-            {...register("duration_hours")}
+            {...register("duration_hours", { valueAsNumber: true })}
           />
           <span className="w-10 text-right text-sm font-medium">
             {watch("duration_hours")}
@@ -236,7 +237,7 @@ export default function ForecastForm({
           min="0.1"
           max="100"
           className="mt-1.5"
-          {...register("output_wind_height")}
+          {...register("output_wind_height", { valueAsNumber: true })}
         />
         {errors.output_wind_height && (
           <p className="mt-1 text-xs text-destructive">

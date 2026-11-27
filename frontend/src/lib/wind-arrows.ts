@@ -1,13 +1,36 @@
-import { Cartesian3, Color, Math as CesiumMath } from "cesium";
+import { Color, Math as CesiumMath } from "cesium";
 import type { WindFieldResponse } from "@/api/types";
+import type { ArrowVisualizationSettings } from "@/lib/wind-visualization-settings";
+
+export interface GeographicCoordinate {
+  longitude: number;
+  latitude: number;
+}
 
 export interface ArrowData {
-  startLon: number;
-  startLat: number;
-  endLon: number;
-  endLat: number;
+  sourceIndex: number;
+  shaft: [GeographicCoordinate, GeographicCoordinate];
+  arrowhead: [
+    GeographicCoordinate,
+    GeographicCoordinate,
+    GeographicCoordinate,
+  ];
   speed: number;
   color: Color;
+}
+
+export interface ArrowBuildStats {
+  totalGridCells: number;
+  sampledCandidates: number;
+  invalidVectors: number;
+  belowMinimumSpeed: number;
+  producedArrows: number;
+  occupancy: number[][];
+}
+
+export interface ArrowBuildResult {
+  arrows: ArrowData[];
+  stats: ArrowBuildStats;
 }
 
 const SPEED_COLORS: [number, Color][] = [
@@ -23,30 +46,47 @@ export function colorForNormalizedSpeed(t: number): Color {
   const clamped = Math.max(0, Math.min(1, t));
 
   for (let i = 1; i < SPEED_COLORS.length; i++) {
-    const [threshold, color] = SPEED_COLORS[i];
-    const [prevThreshold, prevColor] = SPEED_COLORS[i - 1];
+    const currentStop = SPEED_COLORS[i];
+    const previousStop = SPEED_COLORS[i - 1];
+    if (!currentStop || !previousStop) continue;
+
+    const [threshold, color] = currentStop;
+    const [prevThreshold, prevColor] = previousStop;
     if (clamped <= threshold) {
       const localT = (clamped - prevThreshold) / (threshold - prevThreshold);
       return Color.lerp(prevColor, color, localT, new Color());
     }
   }
-  return SPEED_COLORS[SPEED_COLORS.length - 1][1].clone();
+  return Color.fromCssColorString("#ef4444");
 }
 
-export function computeSubsampleStep(cameraAltitude: number): number {
-  if (cameraAltitude > 25_000) return 8;
-  if (cameraAltitude > 15_000) return 4;
-  if (cameraAltitude > 10_000) return 3;
-  if (cameraAltitude > 5_000) return 2;
-  return 1;
-}
+export function computeSubsampleStep(
+  cameraAltitude: number,
+  settings: ArrowVisualizationSettings,
+): number {
+  if (settings.densityMode === "fixed") {
+    return settings.fixedGridStep;
+  }
 
-const BASE_ARROW_LENGTH_DEG = 0.003;
+  let baseStep = 1;
+  if (cameraAltitude > 25_000) {
+    baseStep = 8;
+  } else if (cameraAltitude > 15_000) {
+    baseStep = 4;
+  } else if (cameraAltitude > 10_000) {
+    baseStep = 3;
+  } else if (cameraAltitude > 5_000) {
+    baseStep = 2;
+  }
+
+  return Math.min(32, baseStep * settings.adaptiveDensityMultiplier);
+}
 
 export function buildArrowsFromWindField(
   windData: WindFieldResponse,
   step: number,
-): ArrowData[] {
+  settings: ArrowVisualizationSettings,
+): ArrowBuildResult {
   const { u, v, width, height, bounds, speed_max } = windData;
 
   const lonSpan = bounds.east - bounds.west;
@@ -55,73 +95,135 @@ export function buildArrowsFromWindField(
   const cellLatSize = latSpan / height;
 
   const effectiveMax = speed_max > 0 ? speed_max : 1;
-  const arrowScale = BASE_ARROW_LENGTH_DEG * Math.max(step, 1);
-
   const arrows: ArrowData[] = [];
+  const occupancy = Array.from({ length: 4 }, () =>
+    Array<number>(4).fill(0),
+  );
+  let sampledCandidates = 0;
+  let invalidVectors = 0;
+  let belowMinimumSpeed = 0;
 
   for (let row = 0; row < height; row += step) {
     for (let col = 0; col < width; col += step) {
+      sampledCandidates += 1;
       const idx = row * width + col;
       const uVal = u[idx];
       const vVal = v[idx];
+      if (
+        uVal === undefined ||
+        vVal === undefined ||
+        !Number.isFinite(uVal) ||
+        !Number.isFinite(vVal)
+      ) {
+        invalidVectors += 1;
+        continue;
+      }
 
       const speed = Math.sqrt(uVal * uVal + vVal * vVal);
-      if (speed < 0.1) continue;
+      if (speed < settings.minimumSpeedMps) {
+        belowMinimumSpeed += 1;
+        continue;
+      }
 
-      const normalizedSpeed = speed / effectiveMax;
+      const normalizedSpeed = Math.min(1, speed / effectiveMax);
 
-      const startLon = bounds.west + (col + 0.5) * cellLonSize;
-      const startLat = bounds.north - (row + 0.5) * cellLatSize;
+      const start: GeographicCoordinate = {
+        longitude: bounds.west + (col + 0.5) * cellLonSize,
+        latitude: bounds.north - (row + 0.5) * cellLatSize,
+      };
 
       const direction = Math.atan2(uVal, vVal);
-      const arrowLength = arrowScale * normalizedSpeed;
-
-      const endLon = startLon + arrowLength * Math.sin(direction);
-      const endLat = startLat + arrowLength * Math.cos(direction);
+      const arrowLengthM = settings.maximumLengthM * normalizedSpeed;
+      const end = offsetCoordinate(
+        start,
+        arrowLengthM * Math.sin(direction),
+        arrowLengthM * Math.cos(direction),
+      );
 
       arrows.push({
-        startLon,
-        startLat,
-        endLon,
-        endLat,
+        sourceIndex: idx,
+        shaft: [start, end],
+        arrowhead: buildArrowheadCoordinates(
+          end,
+          direction,
+          arrowLengthM,
+          settings,
+        ),
         speed,
         color: colorForNormalizedSpeed(normalizedSpeed),
       });
+      incrementOccupancy(occupancy, row, col, height, width);
     }
   }
 
-  return arrows;
+  return {
+    arrows,
+    stats: {
+      totalGridCells: width * height,
+      sampledCandidates,
+      invalidVectors,
+      belowMinimumSpeed,
+      producedArrows: arrows.length,
+      occupancy,
+    },
+  };
 }
 
-const ARROWHEAD_ANGLE = CesiumMath.toRadians(25);
-const ARROWHEAD_FRACTION = 0.3;
+function incrementOccupancy(
+  occupancy: number[][],
+  row: number,
+  col: number,
+  height: number,
+  width: number,
+): void {
+  const rowBand = Math.min(3, Math.floor((row / height) * 4));
+  const colBand = Math.min(3, Math.floor((col / width) * 4));
+  const band = occupancy[rowBand];
+  if (band) {
+    band[colBand] = (band[colBand] ?? 0) + 1;
+  }
+}
 
-export function buildArrowheadPositions(
-  startLon: number,
-  startLat: number,
-  endLon: number,
-  endLat: number,
-  altitudeOffset: number,
-): Cartesian3[] {
-  const dx = endLon - startLon;
-  const dy = endLat - startLat;
-  const length = Math.sqrt(dx * dx + dy * dy);
-  if (length === 0) return [];
+function buildArrowheadCoordinates(
+  end: GeographicCoordinate,
+  direction: number,
+  arrowLengthM: number,
+  settings: ArrowVisualizationSettings,
+): [GeographicCoordinate, GeographicCoordinate, GeographicCoordinate] {
+  const headLengthM = arrowLengthM * settings.arrowheadLengthFraction;
+  const headAngle = CesiumMath.toRadians(settings.arrowheadAngleDegrees);
+  const leftDirection = direction + Math.PI - headAngle;
+  const rightDirection = direction + Math.PI + headAngle;
 
-  const headLength = length * ARROWHEAD_FRACTION;
-  const angle = Math.atan2(dy, dx);
-
-  const leftAngle = angle + Math.PI - ARROWHEAD_ANGLE;
-  const rightAngle = angle + Math.PI + ARROWHEAD_ANGLE;
-
-  const leftLon = endLon + headLength * Math.cos(leftAngle);
-  const leftLat = endLat + headLength * Math.sin(leftAngle);
-  const rightLon = endLon + headLength * Math.cos(rightAngle);
-  const rightLat = endLat + headLength * Math.sin(rightAngle);
-
+  const left = offsetCoordinate(
+    end,
+    headLengthM * Math.sin(leftDirection),
+    headLengthM * Math.cos(leftDirection),
+  );
+  const right = offsetCoordinate(
+    end,
+    headLengthM * Math.sin(rightDirection),
+    headLengthM * Math.cos(rightDirection),
+  );
   return [
-    Cartesian3.fromDegrees(leftLon, leftLat, altitudeOffset),
-    Cartesian3.fromDegrees(endLon, endLat, altitudeOffset),
-    Cartesian3.fromDegrees(rightLon, rightLat, altitudeOffset),
+    left,
+    end,
+    right,
   ];
+}
+
+function offsetCoordinate(
+  origin: GeographicCoordinate,
+  eastM: number,
+  northM: number,
+): GeographicCoordinate {
+  const metresPerDegreeLatitude = 111_320;
+  const metresPerDegreeLongitude =
+    metresPerDegreeLatitude *
+    Math.cos(CesiumMath.toRadians(origin.latitude));
+
+  return {
+    longitude: origin.longitude + eastM / metresPerDegreeLongitude,
+    latitude: origin.latitude + northM / metresPerDegreeLatitude,
+  };
 }
