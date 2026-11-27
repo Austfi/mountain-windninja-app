@@ -1,5 +1,11 @@
 # WindNinja Forecast App -- Project Plan
 
+**Status owner:** This file is the canonical source for current completion,
+known gaps, and milestone order. Phase reports are dated design records.
+
+**Last reviewed:** November 27, 2026. The review inspected the repository and
+documentation. It did not rerun a real terrain download or WindNinja forecast.
+
 ## 1. Project Overview
 
 Build a web application that lets users request high-resolution wind forecasts for mountain terrain by:
@@ -64,7 +70,7 @@ mountain-windninja-app/
 │   ├── services/            # terrain, weather, solver pipeline
 │   ├── models/              # ORM tables, Pydantic schemas, enums
 │   ├── alembic/             # DB migrations (2 revisions)
-│   ├── tests/               # pytest suite (17 modules)
+│   ├── tests/               # pytest unit and opt-in integration coverage
 │   ├── config.py            # pydantic-settings
 │   ├── Dockerfile           # production-oriented (not used in local dev)
 │   ├── pyproject.toml
@@ -140,7 +146,10 @@ Full design in `docs/phase2-backend-design.md`. Implemented:
 - `land_cover_tiles` — cached LCP tiles
 - `forecasts` — job records with location, tile FKs, status, settings, timestamps, error messages
 
-**Test suite:** 17 test modules under `backend/tests/` covering API, services, geometry, config generation, and mocked Docker interactions. Integration tests gated behind `RUN_TERRAIN_INTEGRATION` and `RUN_SOLVER_INTEGRATION` env flags.
+**Test suite:** Tests under `backend/tests/` cover the API, services, geometry,
+configuration generation, and mocked Docker interactions. Real terrain and
+solver integration tests are gated behind `RUN_TERRAIN_INTEGRATION` and
+`RUN_SOLVER_INTEGRATION`.
 
 ### Phase 3 -- Frontend UI and 3D map (complete)
 
@@ -180,7 +189,7 @@ Full design in the plan file. Backend + frontend implemented:
 **Backend:**
 - `GET /forecasts/{id}/wind-field/{timestep}` endpoint parses WindNinja ASCII grid output, converts speed/direction to U/V (m/s), computes WGS84 bounds via pyproj
 - `services/wind_field.py` — ASC grid parsing, meteorological direction→U/V conversion, UTM→WGS84 bounds
-- Full test suite in `tests/test_wind_field.py`
+- Wind-field service and endpoint coverage in `tests/test_wind_field.py`
 
 **Frontend (two visualization modes):**
 
@@ -206,40 +215,35 @@ Full design in the plan file. Backend + frontend implemented:
 
 ## 5. Known Gaps and Deferred Items
 
-These items were scoped for Phases 1-3 but are intentionally deferred or partially implemented:
+The local application has an implemented single-user path, but it has not been
+re-exercised during this documentation review. The following work remains:
 
-- **NBM weather model:** API enums and form UI accept NBM, but the weather service rejects non-HRRR requests. Deferred until WindNinja exposes a native pastcast path for NBM or the user opts for an archive-forcing workflow.
+- **Cloud execution:** The frontend and backend run locally. Terraform, cloud
+  storage, the solver image, and cloud compute are still placeholders.
+- **Durable jobs:** Forecasts use FastAPI `BackgroundTasks`. An API restart
+  loses active work.
+- **NBM weather model:** The backend enum includes NBM, but the weather service
+  rejects non-HRRR requests and the frontend offers HRRR only. NBM needs a
+  viable forcing archive and implementation before it can be exposed.
 - **LCP in solver physics:** LCP tiles are downloaded and cached, but the solver config uses DEM + gridded forcing with a uniform vegetation roughness setting (`solver_vegetation`, default `"trees"`). LCP-driven canopy physics is not wired into the solver config yet.
 - **Forecast cancellation:** The `cancelled` status exists in the DB enum but there is no cancel endpoint or UI control.
 - **Frontend tests:** No frontend test suite yet.
+- **Backend dependency declaration:** `services/wind_field.py` imports `pyproj`,
+  but `pyproject.toml` does not declare it directly.
+- **User isolation:** Forecasts and saved areas are shared. Accounts, ownership,
+  and authorization are intentionally the final project phase.
 
 ---
 
 ## 6. Remaining Phases
 
-### Phase 3b -- Wind visualization (complete)
-
-**Goal:** Display completed WindNinja output as an interactive 3D wind vector field over terrain in the browser, with an alternative particle animation mode.
-
-**Backend:**
-- `GET /forecasts/{id}/wind-field/{timestep}` endpoint parses WindNinja ASCII grid output (speed + direction), converts to U/V (m/s), computes WGS84 bounds via pyproj, returns JSON
-- Wind-field service (`services/wind_field.py`) with ASC grid parsing, meteorological direction conversion, and UTM→WGS84 bounds computation
-- Full test suite (`tests/test_wind_field.py`)
-
-**Frontend:**
-- `WindFieldResponse` type, `getWindField()` API function, `useWindField` hook (enabled only when status is `completed`, `staleTime: Infinity` for immutable data)
-- `WindArrowOverlay` — 3D arrow vector field via Cesium `PolylineCollection` (default mode); adaptive density via camera altitude listener; speed-colored arrows with direction from U/V
-- `WindOverlay` — cesium-wind-layer GPU particle animation (secondary mode); tuned for visibility (slower, thicker, longer-lived particles)
-- `TimelineScrubber` — play/pause, step forward/back, range slider, formatted UTC time; always shown when wind data exists
-- `WindLegend` — color gradient bar with mph speed labels
-- Visualization mode toggle (Arrows / Particles) for switching between rendering modes
-- `lib/wind-arrows.ts` — grid subsampling, color mapping, and arrow geometry utilities
-- ForecastDetailPage integration: full-width 450px CesiumJS map for completed forecasts, dual-mode wind overlay, timeline scrubber, legend, mode toggle, and show/hide toggle
-
 ### Phase 4 -- Cloud deployment and solver orchestration
 
-**Goal:** Move from local-only to cloud-hosted so forecasts can run without a local machine.
+**Goal:** Run the existing happy path without relying on a developer machine.
 
+- Re-run one local real forecast and record the current baseline before changing
+  execution architecture
+- Choose one cloud provider and one simple deployment path
 - Push the WindNinja Docker image to a container registry (GCR or ECR)
 - Set up cloud compute for solver jobs:
   - **GCP path:** Cloud Run Jobs (or Compute Engine spot VMs for heavy runs)
@@ -250,25 +254,43 @@ These items were scoped for Phases 1-3 but are intentionally deferred or partial
 - Write Terraform IaC in `infra/` (currently a stub with Phase 4 comments)
 - Deploy the FastAPI backend (Cloud Run / App Runner / ECS)
 - Deploy the frontend as a static site (Cloud Storage + CDN, or Vercel/Netlify)
+- Add the minimum secrets, health checks, logs, TLS, persistence, and
+  backup/restore steps needed to operate the proof of concept
 
-### Phase 5 -- Recurring forecasts, accounts, and polish
+### Phase 5 -- Remaining forecast capabilities and operations
 
-**Goal:** Automate scheduled forecast runs and add multi-user support.
+**Goal:** Complete the stated single-user capabilities before adding accounts.
 
 - Set up Cloud Scheduler (GCP) or EventBridge (AWS) to trigger new HRRR runs every 1-6 hours for saved forecast areas
-- Add user accounts and authentication
 - Add email/push notifications when a forecast completes
 - Add forecast comparison view (side-by-side or diff overlay)
 - Performance tuning: cache terrain aggressively, pre-tile output for fast loading
 - Error handling, monitoring, alerting
 - Implement forecast cancellation endpoint and UI
+- Wire LCP vegetation data into solver physics
+- Add targeted frontend tests for pure wind geometry and status behavior
+- Implement NBM only after choosing and validating a viable forcing path
+
+### Phase 6 -- Two-user support
+
+**Goal:** Add the final identity boundary for David and Austin.
+
+- Add authentication for the two users
+- Associate forecasts and saved areas with an owner
+- Filter all list, detail, output, and deletion paths by ownership
+- Verify each user cannot read or modify the other user's data
 
 ---
 
 ## 7. Immediate Next Steps
 
-1. **Decide on cloud provider** — GCP vs AWS for compute, storage, and deployment
-2. **Implement `storage.py`** — wire up cloud storage (GCS or S3) for terrain cache, weather inputs, and solver output
-3. **Replace background tasks with a durable job queue** — the current in-process `BackgroundTasks` approach does not survive server restarts
-4. **Wire LCP into solver config** — use the already-cached LCP tiles for vegetation-aware solver runs instead of uniform roughness
-5. **Add forecast cancellation** — cancel endpoint + UI button for in-progress forecasts
+1. **Re-establish the local baseline** -- run one real forecast through the web
+   UI and record the inputs, result, runtime, and any setup fixes.
+2. **Choose the cloud provider and deployment shape** -- select one provider,
+   one compute path, and the simplest persistent PostgreSQL option.
+3. **Implement cloud storage** -- replace the `storage.py` placeholder for
+   terrain, weather inputs, and solver output.
+4. **Replace in-process background tasks** -- serialize solver work through one
+   durable worker before adding concurrency.
+5. **Deploy the existing happy path** -- prove submission, execution, polling,
+   and visualization from the hosted application before adding Phase 5 work.

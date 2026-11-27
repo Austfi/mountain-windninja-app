@@ -1,0 +1,30 @@
+---
+description: Use the cheapest tests that prove changed behavior without duplicating coverage
+globs: "backend/**/*.py,frontend/src/**/*.{ts,tsx}"
+alwaysApply: false
+---
+
+# Pragmatic testing
+
+Choose tests after inspecting the changed behavior and nearby coverage.
+
+- For a bug fix or contained logic change, prefer a focused test first when it
+  can fail on the missing behavior at reasonable cost.
+- For a refactor, signature change, or multi-file mechanical edit, make the
+  code coherent first. Then run focused checks. Do not stage a known compiler,
+  import, fixture, or setup failure as a ceremonial red test.
+- Extend an existing test, parameter table, or fixture before creating a new
+  test file.
+- Test observable decisions and outputs. Do not duplicate lower-layer behavior
+  in pass-through endpoints, wrappers, or orchestration code.
+- Avoid tests that only assert mock wiring, log text, dataclass storage, or
+  unchanged error propagation.
+- Keep fixtures valid and realistic except for the one condition under test.
+  Never weaken production validation to accommodate an impossible fixture.
+- Add cheap guards for important assumptions and failure states. Do not build
+  exhaustive edge-case matrices for this proof of concept.
+
+Run the narrowest useful check while iterating. At handoff, run the focused
+tests plus the relevant formatter, type checker, linter, or build. Run real
+terrain, network, Docker, and solver integrations only when the change touches
+those boundaries or the user requests that evidence.

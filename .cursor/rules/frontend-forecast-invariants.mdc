@@ -1,0 +1,26 @@
+---
+description: Preserve frontend API, polling, Cesium lifecycle, and wind-data contracts
+globs: "frontend/src/**/*.{ts,tsx}"
+alwaysApply: false
+---
+
+# Frontend forecast invariants
+
+- Keep API types aligned with the backend Pydantic response models. Do not
+  invent client-only variants of server state.
+- Keep query keys and forecast status groups centralized. Poll only while a
+  forecast is active, and stop on `completed`, `failed`, or `cancelled`.
+- Pass the TanStack Query `AbortSignal` through API functions so unmounted or
+  invalidated requests can stop.
+- Treat a completed timestep's wind data as immutable. Preserve its infinite
+  stale time unless the backend contract changes.
+- Keep wind-field bounds in WGS84. Keep U, V, and speed extrema in metres per
+  second. Preserve top-to-bottom row order and `flipY: false`.
+- Destroy Cesium primitives, wind layers, and event listeners when their
+  component, viewer, timestep, or visualization mode changes. Do not leave
+  duplicate listeners or GPU resources behind.
+- Reuse the shared Cesium utilities, API client, query keys, and status
+  definitions before adding another copy.
+- Prefer lint, TypeScript compilation, and a focused manual smoke test over
+  broad component scaffolding. Add frontend tests when a change introduces
+  meaningful pure logic or a regression-prone state transition.

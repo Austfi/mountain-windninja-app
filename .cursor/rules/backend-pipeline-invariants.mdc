@@ -1,0 +1,51 @@
+---
+description: Preserve backend forecast pipeline, geospatial, persistence, and solver contracts
+globs: "backend/**/*.py"
+alwaysApply: false
+---
+
+# Backend pipeline invariants
+
+Keep the API layer thin. Put terrain, weather, solver, storage, and wind-field
+behavior in their owning service modules. Keep database and wire shapes in
+`models/`.
+
+## Terrain and persistence
+
+- Use the requested forecast bounds for cache lookup. Apply padding only when
+  downloading a new tile.
+- Persist bounds, coordinate reference systems, dimensions, and paths from the
+  file actually written, not from the original request.
+- Treat DEM and LCP files as independent resources. A partial failure must not
+  leave a database row that points to a missing or invalid file.
+- Reuse a cached resource only after its metadata and file path satisfy the
+  request.
+
+## Weather grids
+
+- HRRR is the implemented model. Reject unsupported models clearly instead of
+  silently substituting another source.
+- Preserve the DEM grid dimensions with the required two-cell border used by
+  WindNinja gridded initialization.
+- Preserve metres per second, meteorological "from" direction, and `-9999`
+  NODATA values at service boundaries.
+- Keep each forcing grid's valid time equal to the solver timestep it feeds.
+
+## Solver and job state
+
+- Generate container-visible paths in WindNinja configuration files. Host paths
+  belong only at the Docker invocation boundary.
+- Clean a failed NINJAFOAM mesh cache before retrying and after the final failed
+  attempt.
+- Move a forecast to `completed` only after every requested timestep succeeds
+  and its expected outputs exist.
+- Store a useful terminal error when the pipeline fails. Do not leave a failed
+  job in an active status.
+- Remember that FastAPI `BackgroundTasks` is not durable. Do not add behavior
+  that assumes a job survives an API restart.
+
+## Changes across layers
+
+When a schema, status, unit, filename, or path convention changes, inspect its
+API endpoint, database representation, service producer, service consumer,
+frontend type, and existing tests before editing.

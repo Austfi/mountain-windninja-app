@@ -1,7 +1,8 @@
 # Phase 2: Backend API Design Report
 
 **Date:** May 18, 2026
-**Status:** Complete -- all services (terrain, weather, solver), API endpoints (forecast areas, forecasts, output serving), and tests (201 passing, 2 env-gated integration tests) implemented and reviewed
+**Status:** Complete as a dated Phase 2 design record. See
+[project-plan.md](project-plan.md) for current status and known gaps.
 
 ## Objective
 
@@ -460,7 +461,10 @@ The solver layer turns weather forcing grids + a DEM tile into WindNinja output 
 
 ### Status
 
-The solver service is **complete and reviewed**. Config generation, Docker execution, retry logic, mesh cache cleanup, and failure handling are implemented and tested (49 solver unit tests, 156 total passing). The full forecast pipeline (terrain → weather → solver) is wired end-to-end in the background worker.
+The solver service was complete at the end of Phase 2. Config generation,
+Docker execution, retry logic, mesh cache cleanup, and failure handling are
+implemented and covered by tests. The full forecast pipeline (terrain →
+weather → solver) is wired through the in-process background worker.
 
 ## Import Conventions
 
@@ -496,16 +500,16 @@ The FastAPI lifespan handler creates the data directory structure on first start
 | `backend/services/solver.py` | Public solver API: per-timestep orchestration, retry, cleanup |
 | `backend/services/wind_field.py` | Parse ASC grids, speed/direction → U/V (m/s), UTM → WGS84 bounds |
 | `backend/tests/test_terrain_*.py` | Terrain unit tests and optional integration (env-gated) |
-| `backend/tests/test_weather_models.py` | HRRR cycle resolution and time validation tests (21 tests) |
-| `backend/tests/test_weather_hrrr.py` | GRIB processing, U/V conversion, ASCII grid writing tests (21 tests) |
-| `backend/tests/test_weather.py` | Weather orchestrator tests: happy path, NBM rejection, cleanup (9 tests) |
-| `backend/tests/test_solver_config.py` | Config generation tests: output format, solver types, validation (23 tests) |
-| `backend/tests/test_solver_runner.py` | Docker execution and mesh cache cleanup tests (14 tests) |
-| `backend/tests/test_solver.py` | Solver orchestrator tests: happy path, retry, cleanup, ordering (12 tests) |
+| `backend/tests/test_weather_models.py` | HRRR cycle resolution and time validation tests |
+| `backend/tests/test_weather_hrrr.py` | GRIB processing, U/V conversion, ASCII grid writing tests |
+| `backend/tests/test_weather.py` | Weather orchestrator tests: happy path, NBM rejection, cleanup |
+| `backend/tests/test_solver_config.py` | Config generation tests: output format, solver types, validation |
+| `backend/tests/test_solver_runner.py` | Docker execution and mesh cache cleanup tests |
+| `backend/tests/test_solver.py` | Solver orchestrator tests: happy path, retry, cleanup, ordering |
 | `backend/tests/test_wind_field.py` | Wind-field parsing, U/V conversion, bounds, and API endpoint tests |
-| `backend/tests/test_forecasts_api.py` | Forecast endpoint + shared helper + output endpoint + pagination/filter tests (40 tests) |
-| `backend/tests/test_forecast_areas_api.py` | ForecastArea CRUD tests via TestClient (11 tests) |
-| `backend/tests/test_integration.py` | Mocked end-to-end pipeline tests: submit -> run -> list output -> download -> pagination (3 tests) |
+| `backend/tests/test_forecasts_api.py` | Forecast endpoint, output endpoint, and pagination/filter tests |
+| `backend/tests/test_forecast_areas_api.py` | ForecastArea CRUD tests via TestClient |
+| `backend/tests/test_integration.py` | Mocked end-to-end pipeline tests: submit -> run -> list output -> download -> pagination |
 | `backend/tests/test_solver_integration.py` | Env-gated Docker solver integration test (RUN_SOLVER_INTEGRATION=1) |
 | `backend/requirements.txt` | Pinned dependencies for Docker layer caching (derived from pyproject.toml) |
 | `backend/Dockerfile` | Python 3.12 image with GDAL, deps-first layer caching |
@@ -602,4 +606,5 @@ All Phase 2 work is complete. The backend provides:
 - **Weather service**: HRRR via Herbie/S3 with cycle resolution and ASCII grid conversion
 - **Solver service**: WindNinja Docker execution with retry and mesh cache cleanup
 - **Wind-field service**: ASCII grid parsing, speed/direction→U/V conversion, UTM→WGS84 bounds
-- **201+ unit tests passing**, 2 env-gated integration tests (terrain + solver)
+- **Automated coverage** for service, API, and mocked pipeline behavior, plus
+  env-gated terrain and solver integration tests

@@ -1,7 +1,9 @@
 # Phase 3: Frontend UI Design Report
 
 **Date:** May 21, 2026
-**Status:** Complete -- React + TypeScript SPA with CesiumJS 3D map, forecast submission, status polling, output viewer, saved locations, dark mode, and 3D wind vector field visualization (arrow overlay + particle animation). Connected to Phase 2 backend via Vite dev proxy.
+**Status:** Complete as a dated Phase 3 design record. The React and TypeScript
+SPA includes the CesiumJS map, forecast workflow, and wind visualization. See
+[project-plan.md](project-plan.md) for current status and known gaps.
 
 ## Objective
 
@@ -29,7 +31,7 @@ The original plan called for MapLibre GL (2D) in Phase 3 with CesiumJS deferred 
 - 3D terrain rendering with Cesium World Terrain
 - Globe navigation (zoom, tilt, rotate) built in
 - Terrain-clamped markers via `HeightReference.CLAMP_TO_GROUND`
-- Foundation for cesium-wind-layer particle visualization (next step)
+- Support for the cesium-wind-layer particle visualization completed in Phase 3b
 
 Shared Cesium utilities (terrain provider, domain rectangle math, color constants) are extracted into `lib/cesium-utils.ts` to avoid duplication between `CesiumMapView` and `CesiumDetailMap`.
 

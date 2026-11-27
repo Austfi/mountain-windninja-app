@@ -1,0 +1,49 @@
+---
+description: Keep chat, plans, documentation, tests, and production code direct and readable
+alwaysApply: true
+---
+
+# Readability
+
+Apply this rule to every response and every file you write.
+
+## Plain writing
+
+- State concrete facts, decisions, actions, and evidence. Cut puffery, generic
+  conclusions, chatbot filler, promotional language, and vague attribution.
+- Prefer short active sentences and familiar words. Split a sentence when the
+  reader would need to backtrack.
+- Use the project's established terms consistently. Keep familiar
+  abbreviations such as API, HTTP, HRRR, JSON, SQL, and URL. Spell out
+  ambiguous or invented shorthand on first use.
+- Use sentence-case headings. Avoid decorative emoji, forced groups of three,
+  excessive bold labels, and excessive headings.
+- Avoid common AI tells: "delve", "pivotal", "showcase", "leverage",
+  "not just X but Y", repeated summary sections, and unnecessary em dashes.
+- Do not narrate obvious steps. Explain why a choice matters when the reason is
+  not clear from the action itself.
+
+## Readable code
+
+- Use descriptive names. Single-letter names are only appropriate for trivial
+  loop indices. Boolean names should describe a condition with prefixes such
+  as `has_`, `is_`, or `should_`.
+- Keep control flow direct. Prefer early validation and clear failure messages
+  over deep nesting or silent fallback behavior.
+- Group related declarations. Do not append a declaration merely because it is
+  new.
+- Order files top-down: constants and shared definitions first, public entry
+  points before private helpers, and callers before the functions they call.
+  Keep a type's methods together in logical call order.
+- Keep fields, constructor parameters, assignments, converters, and parallel
+  test cases in the same semantic order.
+- In tests, put cases before local fixtures and helpers. Order scenarios from
+  the simplest valid path to more complex cases.
+- Follow language or repository-enforced ordering when it conflicts with this
+  guidance.
+
+## Final pass
+
+Before handing off work, reread the full response or each touched file. Remove
+AI filler, dense wording, unclear names, misplaced declarations, and needless
+indirection. Do not reformat unrelated code to satisfy this pass.

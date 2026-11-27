@@ -1,5 +1,9 @@
 # Project Goals and Background
 
+This document describes the intended product. It is not a completion report.
+See [project-plan.md](project-plan.md) for implemented behavior and milestone
+order.
+
 ## Purpose
 
 Create a web application that allows users to easily generate detailed, high-resolution wind forecasts for a specific point on Earth. The app targets complex mountain terrain where standard weather forecasts lack the resolution to capture terrain-driven wind effects (channeling, acceleration over ridges, turbulence in valleys, etc.).
@@ -8,7 +12,7 @@ Create a web application that allows users to easily generate detailed, high-res
 
 The application chains together several data sources and models:
 
-1. **Weather forecast input** -- Publicly available forecast data from NOAA's HRRR (High Resolution Rapid Refresh) model serves as the large-scale wind forcing. HRRR runs hourly at ~3 km resolution and is freely available via AWS S3 (`noaa-hrrr-bdp-pds`). The NBM (National Blend of Models) is supported as a secondary option.
+1. **Weather forecast input** -- Publicly available forecast data from NOAA's HRRR (High Resolution Rapid Refresh) model serves as the large-scale wind forcing. HRRR runs hourly at ~3 km resolution and is freely available via AWS S3 (`noaa-hrrr-bdp-pds`). NBM (National Blend of Models) remains a possible future source; the current weather service supports HRRR only.
 
 2. **WindNinja solver** -- WindNinja is a diagnostic wind model developed by the USDA Forest Service Fire Lab for wildland fire modeling. Given a coarse weather forecast, terrain elevation, and land cover data, it computes high-resolution (down to ~100 m) 3D wind fields that account for terrain effects. It supports both a conservation-of-mass solver (fast) and an OpenFOAM-based momentum solver (more accurate for complex terrain). WindNinja runs as a CLI tool inside a Docker container.
 
@@ -38,7 +42,7 @@ A web-based 3D map UI where users can:
 - Click on a CesiumJS 3D globe to select a forecast location
 - Specify a domain size (e.g., 10-12 km square)
 - Choose forecast start time and duration
-- Select the weather model (HRRR, NBM)
+- Use HRRR weather forcing. NBM remains a future option.
 - View job status and history
 
 ### 2. Automated Terrain and Land Cover Retrieval
@@ -77,7 +81,7 @@ Given a lat/lon and domain size, the backend automatically:
 | Data | Source | Coverage | Format | Access |
 |------|--------|----------|--------|--------|
 | Weather forecast | NOAA HRRR | CONUS | GRIB2 | AWS S3 (free, no auth) |
-| Weather forecast | NOAA NBM | CONUS | GRIB2 | AWS S3 / NOMADS |
+| Weather forecast (planned) | NOAA NBM | CONUS | GRIB2 | AWS S3 / NOMADS |
 | Terrain DEM | USGS 3DEP | United States | GeoTIFF (COG) | National Map API |
 | Terrain DEM | SRTM | Global (60N-56S) | GeoTIFF | OpenTopography API (key required) |
 | Terrain DEM | GMTED | Global | GeoTIFF | USGS |
@@ -88,6 +92,6 @@ Given a lat/lon and domain size, the backend automatically:
 - **Frontend:** React + TypeScript, CesiumJS (via resium), cesium-wind-layer, Cesium PolylineCollection (arrow vector field)
 - **Backend:** Python, FastAPI, SQLAlchemy, GDAL, Herbie, rasterio
 - **Solver:** WindNinja CLI in Docker (with OpenFOAM)
-- **Cloud:** GCP or AWS (compute, storage, task queue, scheduler)
+- **Cloud (planned):** GCP or AWS (compute, storage, task queue, scheduler)
 - **Infrastructure:** Terraform
 - **Database:** PostgreSQL

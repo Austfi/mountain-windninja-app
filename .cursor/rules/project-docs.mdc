@@ -1,0 +1,23 @@
+---
+description: Keep project status and capability claims in one authoritative place
+globs: "README.md,docs/**/*.md"
+alwaysApply: false
+---
+
+# Project documentation
+
+- `docs/project-plan.md` owns current status, milestone order, known gaps, and
+  immediate next steps.
+- `README.md` owns repository onboarding and a short statement of current
+  capability. Link to the project plan instead of duplicating its roadmap.
+- `docs/project-goals.md` owns the intended product and may describe future
+  capabilities, but must label them as goals rather than implemented behavior.
+- Phase reports are dated design records. Preserve useful decisions and
+  historical evidence. Correct claims that now misstate current behavior, but
+  do not turn each report into another live roadmap.
+- Avoid exact test counts and other totals that drift unless the number itself
+  is important evidence and includes a date.
+- Update or remove stale text instead of appending a contradictory status
+  section.
+- Distinguish local, mocked, and deployed end-to-end behavior. Name the evidence
+  that supports a completion claim.

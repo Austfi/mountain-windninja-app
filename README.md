@@ -14,7 +14,12 @@ This app wraps the WindNinja diagnostic wind model in a web interface that:
 - Displays results on a 3D CesiumJS globe with terrain rendering
 - Visualizes wind fields as a 3D arrow vector field overlay (speed-colored, direction-aware) with adaptive density, plus an optional animated particle mode
 
-**Current status:** Phase 2 (backend API), Phase 3 (React frontend with CesiumJS 3D map), and Phase 3b (wind visualization with 3D arrow vector field and particle animation) are complete. The app provides an end-to-end workflow from forecast submission through interactive 3D wind visualization. Cloud deployment is planned for a later phase.
+**Current status:** The local single-user proof of concept works from forecast
+submission through interactive 3D wind visualization. The app is not deployed,
+and job execution does not yet survive an API restart. Cloud deployment,
+storage, and durable solver orchestration are the next phase. See
+[docs/project-plan.md](docs/project-plan.md) for current status, known gaps, and
+milestone order.
 
 ## Project Structure
 
