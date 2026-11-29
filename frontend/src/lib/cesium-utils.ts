@@ -2,9 +2,14 @@ import {
   Color,
   createWorldTerrainAsync,
   Rectangle,
+  type Viewer as CesiumViewer,
 } from "cesium";
 
 export const terrainProvider = createWorldTerrainAsync();
+
+export function enableTerrainDepthTest(viewer: CesiumViewer): void {
+  viewer.scene.globe.depthTestAgainstTerrain = true;
+}
 
 export const DOMAIN_FILL_COLOR = Color.fromCssColorString("#3b82f6").withAlpha(0.08);
 export const DOMAIN_OUTLINE_COLOR = Color.fromCssColorString("#3b82f6");

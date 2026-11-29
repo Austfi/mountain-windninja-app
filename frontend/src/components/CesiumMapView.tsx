@@ -2,7 +2,6 @@ import { useCallback, useMemo, useRef } from "react";
 import {
   Viewer,
   Entity,
-  RectangleGraphics,
   PointGraphics,
   ScreenSpaceEventHandler,
   ScreenSpaceEvent,
@@ -22,11 +21,11 @@ import type { SelectedLocation, SavedLocationMarker } from "@/types/map";
 import {
   terrainProvider,
   buildDomainRectangle,
-  DOMAIN_FILL_COLOR,
-  DOMAIN_OUTLINE_COLOR,
+  enableTerrainDepthTest,
   PIN_COLOR,
   SAVED_MARKER_COLOR,
 } from "@/lib/cesium-utils";
+import DomainOverlay from "@/components/DomainOverlay";
 
 interface CesiumMapViewProps {
   selectedLocation: SelectedLocation | null;
@@ -59,6 +58,7 @@ export default function CesiumMapView({
       (window as unknown as Record<string, unknown>).__cesiumViewer = viewer;
     }
 
+    enableTerrainDepthTest(viewer);
     viewer.camera.setView({
       destination: INITIAL_DESTINATION,
       orientation: INITIAL_ORIENTATION,
@@ -170,18 +170,7 @@ export default function CesiumMapView({
         </Entity>
       )}
 
-      {domainRectangle && (
-        <Entity>
-          <RectangleGraphics
-            coordinates={domainRectangle}
-            material={DOMAIN_FILL_COLOR}
-            outline
-            outlineColor={DOMAIN_OUTLINE_COLOR}
-            outlineWidth={2}
-            height={0}
-          />
-        </Entity>
-      )}
+      {domainRectangle && <DomainOverlay rectangle={domainRectangle} />}
     </Viewer>
   );
 }

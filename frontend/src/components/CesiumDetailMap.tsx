@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Viewer, Entity, RectangleGraphics, PointGraphics } from "resium";
+import { Viewer, Entity, PointGraphics } from "resium";
 import {
   Cartesian3,
   Color,
@@ -16,10 +16,10 @@ import {
 import {
   terrainProvider,
   buildDomainRectangle,
-  DOMAIN_FILL_COLOR,
-  DOMAIN_OUTLINE_COLOR,
+  enableTerrainDepthTest,
   PIN_COLOR,
 } from "@/lib/cesium-utils";
+import DomainOverlay from "@/components/DomainOverlay";
 import {
   getWindDiagnosticObjectId,
   markWindSceneMutation,
@@ -70,6 +70,7 @@ export default function CesiumDetailMap({
         return;
       }
 
+      enableTerrainDepthTest(viewer);
       viewer.camera.flyTo({
         destination: Cartesian3.fromDegrees(longitude, latitude, 30_000),
         orientation: {
@@ -222,16 +223,7 @@ export default function CesiumDetailMap({
         />
       </Entity>
 
-      <Entity>
-        <RectangleGraphics
-          coordinates={domainRectangle}
-          material={DOMAIN_FILL_COLOR}
-          outline
-          outlineColor={DOMAIN_OUTLINE_COLOR}
-          outlineWidth={2}
-          height={0}
-        />
-      </Entity>
+      <DomainOverlay rectangle={domainRectangle} />
     </Viewer>
   );
 }
