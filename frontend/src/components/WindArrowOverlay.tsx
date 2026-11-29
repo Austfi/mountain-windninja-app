@@ -29,6 +29,30 @@ import {
   updateWindDiagnosticContext,
 } from "@/lib/wind-visualization-diagnostics";
 
+const TERRAIN_SAMPLE_ATTEMPTS = 3;
+const TERRAIN_SAMPLE_RETRY_DELAY_MS = 200;
+const EMPTY_TERRAIN_SAMPLE_RETRY_DELAY_MS = 500;
+
+interface TerrainHeightRequest {
+  key: string;
+  position: Cartographic;
+}
+
+interface TerrainSampleAttempt {
+  attempt: number;
+  requestedPositions: number;
+  finiteSampledHeights: number;
+  invalidSampledHeights: number;
+}
+
+type RebuildArrows = (
+  step: number,
+  renderSettings: ArrowVisualizationSettings,
+  renderHeightAboveGround: number,
+  trigger: string,
+  canScheduleEmptyRetry?: boolean,
+) => Promise<void>;
+
 interface WindArrowOverlayProps {
   viewer: CesiumViewer | null;
   windData: WindFieldResponse | null;
@@ -55,6 +79,8 @@ export default function WindArrowOverlay({
   const settingsRef = useRef(settings);
   const heightAboveGroundRef = useRef(heightAboveGround);
   const visibleRef = useRef(visible);
+  const rebuildArrowsRef = useRef<RebuildArrows>(async () => {});
+  const emptyTerrainRetryTimerRef = useRef<number | null>(null);
   const previousRenderInputsRef = useRef<{
     viewer: CesiumViewer;
     windData: WindFieldResponse;
@@ -70,14 +96,20 @@ export default function WindArrowOverlay({
     generationRef.current += 1;
   }, []);
 
-  const rebuildArrows = useCallback(
+  const rebuildArrows = useCallback<RebuildArrows>(
     async (
-      step: number,
-      renderSettings: ArrowVisualizationSettings,
-      renderHeightAboveGround: number,
-      trigger: string,
+      step,
+      renderSettings,
+      renderHeightAboveGround,
+      trigger,
+      canScheduleEmptyRetry = true,
     ) => {
       if (!viewer || !windData) return;
+
+      if (emptyTerrainRetryTimerRef.current !== null) {
+        window.clearTimeout(emptyTerrainRetryTimerRef.current);
+        emptyTerrainRetryTimerRef.current = null;
+      }
 
       const generation = ++generationRef.current;
       const rebuildId = nextWindDiagnosticId("rebuild");
@@ -140,8 +172,7 @@ export default function WindArrowOverlay({
         });
 
         const nextHeightCache = new Map<string, number>();
-        const missingKeys: string[] = [];
-        const missingPositions: Cartographic[] = [];
+        const pendingSamples: TerrainHeightRequest[] = [];
         let cacheHits = 0;
 
         for (const [key, coordinate] of coordinates) {
@@ -151,13 +182,13 @@ export default function WindArrowOverlay({
             cacheHits += 1;
             continue;
           }
-          missingKeys.push(key);
-          missingPositions.push(
-            Cartographic.fromDegrees(
+          pendingSamples.push({
+            key,
+            position: Cartographic.fromDegrees(
               coordinate.longitude,
               coordinate.latitude,
             ),
-          );
+          });
         }
 
         recordWindDiagnosticEvent("arrows.height-cache", {
@@ -165,42 +196,55 @@ export default function WindArrowOverlay({
           generation,
           uniqueCoordinates: coordinates.size,
           cacheHits,
-          cacheMisses: missingPositions.length,
+          cacheMisses: pendingSamples.length,
         });
 
         let finiteSampledHeights = 0;
         let invalidSampledHeights = 0;
-        if (missingPositions.length > 0) {
+        let terrainSampleAttempts = 0;
+        if (pendingSamples.length > 0) {
           const terrainPhase = startWindDiagnosticPhase(
             "arrows.terrain-sampling",
             {
               rebuildId,
               generation,
-              requestedPositions: missingPositions.length,
+              requestedPositions: pendingSamples.length,
             },
           );
           try {
-            const sampledPositions = await sampleTerrainMostDetailed(
+            const sampled = await sampleTerrainHeights(
               terrainProvider,
-              missingPositions,
+              pendingSamples,
+              (key, height) => {
+                nextHeightCache.set(key, height);
+              },
+              () =>
+                generation === generationRef.current &&
+                !viewer.isDestroyed(),
+              (attempt) => {
+                recordWindDiagnosticEvent(
+                  "arrows.terrain-sampling-attempt",
+                  {
+                    rebuildId,
+                    generation,
+                    attempt: attempt.attempt,
+                    requestedPositions: attempt.requestedPositions,
+                    finiteSampledHeights: attempt.finiteSampledHeights,
+                    invalidSampledHeights:
+                      attempt.invalidSampledHeights,
+                  },
+                );
+              },
             );
-            sampledPositions.forEach((position, index) => {
-              const key = missingKeys[index];
-              if (key && Number.isFinite(position.height)) {
-                nextHeightCache.set(key, position.height);
-                finiteSampledHeights += 1;
-              } else {
-                invalidSampledHeights += 1;
-              }
-            });
-            invalidSampledHeights += Math.max(
-              0,
-              missingPositions.length - sampledPositions.length,
-            );
+            finiteSampledHeights = sampled.finiteSampledHeights;
+            invalidSampledHeights = sampled.invalidSampledHeights;
+            terrainSampleAttempts = sampled.attempts;
             finishWindDiagnosticPhase(terrainPhase, {
               rebuildId,
               generation,
-              returnedPositions: sampledPositions.length,
+              attempts: terrainSampleAttempts,
+              returnedPositions:
+                finiteSampledHeights + invalidSampledHeights,
               finiteSampledHeights,
               invalidSampledHeights,
             });
@@ -242,6 +286,37 @@ export default function WindArrowOverlay({
             generation,
             reason: disposition,
           });
+          return;
+        }
+
+        if (
+          pendingSamples.length > 0 &&
+          finiteSampledHeights === 0 &&
+          nextHeightCache.size === 0
+        ) {
+          lastRequestedStepRef.current = -1;
+          disposition = "terrain-unavailable";
+          recordWindDiagnosticEvent("arrows.terrain-sample-empty", {
+            rebuildId,
+            generation,
+            attempts: terrainSampleAttempts,
+          });
+          if (
+            canScheduleEmptyRetry &&
+            generation === generationRef.current
+          ) {
+            emptyTerrainRetryTimerRef.current = window.setTimeout(() => {
+              emptyTerrainRetryTimerRef.current = null;
+              if (generation !== generationRef.current) return;
+              void rebuildArrowsRef.current(
+                step,
+                renderSettings,
+                renderHeightAboveGround,
+                "terrain-retry",
+                false,
+              );
+            }, EMPTY_TERRAIN_SAMPLE_RETRY_DELAY_MS);
+          }
           return;
         }
 
@@ -356,7 +431,7 @@ export default function WindArrowOverlay({
             selection: stats,
             uniqueCoordinates: coordinates.size,
             cacheHits,
-            cacheMisses: missingPositions.length,
+            cacheMisses: pendingSamples.length,
             finiteSampledHeights,
             invalidSampledHeights,
             ...collectionResult.stats,
@@ -384,6 +459,7 @@ export default function WindArrowOverlay({
     },
     [viewer, windData],
   );
+  rebuildArrowsRef.current = rebuildArrows;
 
   useEffect(() => {
     if (!viewer || !windData) return;
@@ -456,6 +532,10 @@ export default function WindArrowOverlay({
       updateWindDiagnosticContext({ arrowCollection: null });
       heightCacheRef.current.clear();
       terrainProviderRef.current = null;
+      if (emptyTerrainRetryTimerRef.current !== null) {
+        window.clearTimeout(emptyTerrainRetryTimerRef.current);
+        emptyTerrainRetryTimerRef.current = null;
+      }
     };
   }, [
     viewer,
@@ -528,6 +608,75 @@ export default function WindArrowOverlay({
   }, [visible]);
 
   return null;
+}
+
+function delay(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, milliseconds);
+  });
+}
+
+async function sampleTerrainHeights(
+  terrainProvider: TerrainProvider,
+  requests: TerrainHeightRequest[],
+  acceptHeight: (key: string, height: number) => void,
+  shouldContinue: () => boolean,
+  onAttempt: (attempt: TerrainSampleAttempt) => void,
+): Promise<{
+  finiteSampledHeights: number;
+  invalidSampledHeights: number;
+  attempts: number;
+}> {
+  let finiteSampledHeights = 0;
+  let invalidSampledHeights = requests.length;
+  let attempts = 0;
+  let remaining = requests;
+
+  for (let attempt = 1; attempt <= TERRAIN_SAMPLE_ATTEMPTS; attempt += 1) {
+    if (!shouldContinue() || remaining.length === 0) {
+      break;
+    }
+    if (attempt > 1) {
+      await delay(TERRAIN_SAMPLE_RETRY_DELAY_MS);
+      if (!shouldContinue()) {
+        break;
+      }
+    }
+
+    attempts = attempt;
+    const sampledPositions = await sampleTerrainMostDetailed(
+      terrainProvider,
+      remaining.map((request) => request.position),
+    );
+    const stillMissing: TerrainHeightRequest[] = [];
+    let attemptFinite = 0;
+    for (let index = 0; index < remaining.length; index += 1) {
+      const request = remaining[index];
+      const position = sampledPositions[index];
+      if (!request) continue;
+      if (position && Number.isFinite(position.height)) {
+        acceptHeight(request.key, position.height);
+        attemptFinite += 1;
+        finiteSampledHeights += 1;
+      } else {
+        stillMissing.push(request);
+      }
+    }
+    invalidSampledHeights = stillMissing.length;
+    onAttempt({
+      attempt,
+      requestedPositions: remaining.length,
+      finiteSampledHeights: attemptFinite,
+      invalidSampledHeights,
+    });
+    remaining = stillMissing;
+  }
+
+  return {
+    finiteSampledHeights,
+    invalidSampledHeights,
+    attempts,
+  };
 }
 
 function collectUniqueCoordinates(
