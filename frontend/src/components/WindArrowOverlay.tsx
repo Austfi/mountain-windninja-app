@@ -32,6 +32,7 @@ import {
 const TERRAIN_SAMPLE_ATTEMPTS = 3;
 const TERRAIN_SAMPLE_RETRY_DELAY_MS = 200;
 const EMPTY_TERRAIN_SAMPLE_RETRY_DELAY_MS = 500;
+const TERRAIN_SAMPLE_DEBOUNCE_MS = 150;
 
 interface TerrainHeightRequest {
   key: string;
@@ -75,6 +76,7 @@ export default function WindArrowOverlay({
   const generationRef = useRef(0);
   const lastRequestedStepRef = useRef(-1);
   const heightCacheRef = useRef(new Map<string, number>());
+  const terrainSampleTokenRef = useRef(0);
   const terrainProviderRef = useRef<TerrainProvider | null>(null);
   const settingsRef = useRef(settings);
   const heightAboveGroundRef = useRef(heightAboveGround);
@@ -94,6 +96,7 @@ export default function WindArrowOverlay({
 
   const invalidatePendingRebuilds = useCallback(() => {
     generationRef.current += 1;
+    terrainSampleTokenRef.current += 1;
   }, []);
 
   const rebuildArrows = useCallback<RebuildArrows>(
@@ -112,6 +115,7 @@ export default function WindArrowOverlay({
       }
 
       const generation = ++generationRef.current;
+      const sampleToken = ++terrainSampleTokenRef.current;
       const rebuildId = nextWindDiagnosticId("rebuild");
       const viewerId = getWindDiagnosticObjectId(viewer, "viewer");
       const totalPhase = startWindDiagnosticPhase("arrows.total-rebuild", {
@@ -143,6 +147,11 @@ export default function WindArrowOverlay({
           heightCacheRef.current.clear();
         }
 
+        const isCurrentRebuild = () =>
+          generation === generationRef.current &&
+          sampleToken === terrainSampleTokenRef.current &&
+          !viewer.isDestroyed();
+
         const geometryPhase = startWindDiagnosticPhase(
           "arrows.geometry",
           { rebuildId, generation },
@@ -152,147 +161,325 @@ export default function WindArrowOverlay({
           step,
           renderSettings,
         );
+        const samplingSettings = settingsForFullGridStep(renderSettings);
+        const samplingArrows =
+          samplingSettings === renderSettings
+            ? arrows
+            : buildArrowsFromWindField(
+                windData,
+                step,
+                samplingSettings,
+              ).arrows;
         finishWindDiagnosticPhase(geometryPhase, {
           rebuildId,
           generation,
           step,
           ...stats,
+          samplingArrowCount: samplingArrows.length,
         });
 
         const deduplicationPhase = startWindDiagnosticPhase(
           "arrows.coordinate-deduplication",
           { rebuildId, generation },
         );
-        const coordinates = collectUniqueCoordinates(arrows);
+        const displayCoordinates = collectUniqueCoordinates(arrows);
+        const samplingCoordinates =
+          samplingArrows === arrows
+            ? displayCoordinates
+            : collectUniqueCoordinates(samplingArrows);
         finishWindDiagnosticPhase(deduplicationPhase, {
           rebuildId,
           generation,
           arrowCount: arrows.length,
-          uniqueCoordinates: coordinates.size,
+          uniqueCoordinates: samplingCoordinates.size,
+          displayCoordinates: displayCoordinates.size,
         });
 
-        const nextHeightCache = new Map<string, number>();
-        const pendingSamples: TerrainHeightRequest[] = [];
-        let cacheHits = 0;
-
-        for (const [key, coordinate] of coordinates) {
-          const cachedHeight = heightCacheRef.current.get(key);
-          if (cachedHeight !== undefined) {
-            nextHeightCache.set(key, cachedHeight);
-            cacheHits += 1;
-            continue;
-          }
-          pendingSamples.push({
-            key,
-            position: Cartographic.fromDegrees(
-              coordinate.longitude,
-              coordinate.latitude,
-            ),
-          });
-        }
-
+        let samplingMisses = missingHeightRequests(
+          samplingCoordinates,
+          heightCacheRef.current,
+        );
+        let cacheHits =
+          samplingCoordinates.size - samplingMisses.length;
+        const displayMisses = missingHeightRequests(
+          displayCoordinates,
+          heightCacheRef.current,
+        );
         recordWindDiagnosticEvent("arrows.height-cache", {
           rebuildId,
           generation,
-          uniqueCoordinates: coordinates.size,
+          uniqueCoordinates: samplingCoordinates.size,
           cacheHits,
-          cacheMisses: pendingSamples.length,
+          cacheMisses: samplingMisses.length,
+          displayCacheMisses: displayMisses.length,
+          cacheSize: heightCacheRef.current.size,
         });
 
-        let finiteSampledHeights = 0;
-        let invalidSampledHeights = 0;
-        let terrainSampleAttempts = 0;
-        if (pendingSamples.length > 0) {
-          const terrainPhase = startWindDiagnosticPhase(
-            "arrows.terrain-sampling",
-            {
-              rebuildId,
-              generation,
-              requestedPositions: pendingSamples.length,
-            },
+        const publishCollection = (
+          hits: number,
+          misses: number,
+          finiteSampled: number,
+          invalidSampled: number,
+        ): boolean => {
+          const collectionPhase = startWindDiagnosticPhase(
+            "arrows.collection-construction",
+            { rebuildId, generation },
           );
-          try {
-            const sampled = await sampleTerrainHeights(
-              terrainProvider,
-              pendingSamples,
-              (key, height) => {
-                nextHeightCache.set(key, height);
-              },
-              () =>
-                generation === generationRef.current &&
-                !viewer.isDestroyed(),
-              (attempt) => {
+          const unresolvedDisplay = missingHeightRequests(
+            displayCoordinates,
+            heightCacheRef.current,
+          );
+          const collectionResult = buildPolylineCollection(
+            arrows,
+            heightCacheRef.current,
+            renderHeightAboveGround + renderSettings.visualLiftM,
+            renderSettings.lineWidthPx,
+            windData.width,
+            windData.height,
+          );
+          const { collection } = collectionResult;
+          const collectionId = getWindDiagnosticObjectId(
+            collection,
+            "collection",
+          );
+          finishWindDiagnosticPhase(collectionPhase, {
+            rebuildId,
+            generation,
+            collectionId,
+            ...collectionResult.stats,
+          });
+          if (
+            collectionResult.stats.renderedArrows === 0 &&
+            unresolvedDisplay.length > 0
+          ) {
+            return false;
+          }
+
+          collection.show = visibleRef.current;
+          const addPhase = startWindDiagnosticPhase(
+            "arrows.primitive-add",
+            { rebuildId, generation, collectionId },
+          );
+          viewer.scene.primitives.add(collection);
+          finishWindDiagnosticPhase(addPhase, {
+            rebuildId,
+            generation,
+            collectionId,
+            primitiveCountAfterAdd: viewer.scene.primitives.length,
+          });
+          markWindSceneMutation("arrows.collection-added", {
+            rebuildId,
+            generation,
+            collectionId,
+            polylineCount: collection.length,
+          });
+
+          if (import.meta.env.DEV) {
+            const firstPostRenderStartedAt = performance.now();
+            const removePostRenderListener =
+              viewer.scene.postRender.addEventListener(() => {
+                removePostRenderListener();
                 recordWindDiagnosticEvent(
-                  "arrows.terrain-sampling-attempt",
+                  "arrows.collection-first-post-render",
                   {
                     rebuildId,
                     generation,
-                    attempt: attempt.attempt,
-                    requestedPositions: attempt.requestedPositions,
-                    finiteSampledHeights: attempt.finiteSampledHeights,
-                    invalidSampledHeights:
-                      attempt.invalidSampledHeights,
+                    collectionId,
+                    durationMs:
+                      performance.now() - firstPostRenderStartedAt,
+                    isCurrent:
+                      polylineCollectionRef.current === collection,
                   },
                 );
-              },
-            );
-            finiteSampledHeights = sampled.finiteSampledHeights;
-            invalidSampledHeights = sampled.invalidSampledHeights;
-            terrainSampleAttempts = sampled.attempts;
-            finishWindDiagnosticPhase(terrainPhase, {
-              rebuildId,
-              generation,
-              attempts: terrainSampleAttempts,
-              returnedPositions:
-                finiteSampledHeights + invalidSampledHeights,
-              finiteSampledHeights,
-              invalidSampledHeights,
-            });
-          } catch (error) {
-            finishWindDiagnosticPhase(terrainPhase, {
-              rebuildId,
-              generation,
-              error: String(error),
-            });
-            recordWindDiagnosticEvent("arrows.terrain-sampling-error", {
-              rebuildId,
-              generation,
-              error: String(error),
-            });
-            console.warn("Unable to sample terrain for wind arrows", error);
-            if (generation === generationRef.current) {
-              lastRequestedStepRef.current = -1;
-            }
-            disposition = "terrain-error";
-            return;
+              });
           }
-        }
 
-        if (generation !== generationRef.current) {
-          disposition = "stale-generation";
+          const previousCollection = polylineCollectionRef.current;
+          const previousCollectionId = previousCollection
+            ? getWindDiagnosticObjectId(previousCollection, "collection")
+            : null;
+          const primitiveCountBeforeSwap =
+            viewer.scene.primitives.length;
+          polylineCollectionRef.current = collection;
+          setLatestWindCollection(collectionId);
+
+          const removalPhase = startWindDiagnosticPhase(
+            "arrows.collection-removal",
+            {
+              rebuildId,
+              generation,
+              previousCollectionId,
+            },
+          );
+          const removedPrevious = removeCollection(
+            viewer,
+            previousCollection,
+          );
+          finishWindDiagnosticPhase(removalPhase, {
+            rebuildId,
+            generation,
+            previousCollectionId,
+            removedPrevious,
+            primitiveCountAfterRemoval:
+              viewer.scene.primitives.length,
+          });
+
+          recordWindDiagnosticEvent("arrows.collection-swap", {
+            rebuildId,
+            generation,
+            collectionId,
+            previousCollectionId,
+            primitiveCountBeforeSwap,
+            primitiveCountAfterSwap: viewer.scene.primitives.length,
+            cacheSize: heightCacheRef.current.size,
+          });
+          updateWindDiagnosticContext({
+            arrowCollection: {
+              collectionId,
+              generation,
+              step,
+              selection: stats,
+              uniqueCoordinates: samplingCoordinates.size,
+              cacheHits: hits,
+              cacheMisses: misses,
+              finiteSampledHeights: finiteSampled,
+              invalidSampledHeights: invalidSampled,
+              ...collectionResult.stats,
+            },
+          });
+          return true;
+        };
+
+        let published = false;
+        const abandonInFlightRebuild = () => {
+          if (published) return;
+          disposition = viewer.isDestroyed()
+            ? "destroyed-viewer"
+            : "stale-generation";
           recordWindDiagnosticEvent("arrows.rebuild-discarded", {
             rebuildId,
             generation,
             currentGeneration: generationRef.current,
             reason: disposition,
           });
-          return;
+        };
+        if (displayMisses.length === 0) {
+          published = publishCollection(cacheHits, samplingMisses.length, 0, 0);
+          if (published) disposition = "completed";
         }
 
-        if (viewer.isDestroyed()) {
-          disposition = "destroyed-viewer";
-          recordWindDiagnosticEvent("arrows.rebuild-discarded", {
+        if (samplingMisses.length === 0) return;
+
+        const delayMs =
+          trigger === "settings" ? TERRAIN_SAMPLE_DEBOUNCE_MS : 0;
+        if (delayMs > 0) {
+          recordWindDiagnosticEvent("arrows.terrain-sample-deferred", {
             rebuildId,
             generation,
-            reason: disposition,
+            delayMs,
+            requestedPositions: samplingMisses.length,
           });
+          await delay(delayMs);
+          if (!isCurrentRebuild()) {
+            abandonInFlightRebuild();
+            return;
+          }
+          samplingMisses = missingHeightRequests(
+            samplingCoordinates,
+            heightCacheRef.current,
+          );
+          cacheHits = samplingCoordinates.size - samplingMisses.length;
+          if (samplingMisses.length === 0) {
+            if (!published) {
+              published = publishCollection(cacheHits, 0, 0, 0);
+              if (published) disposition = "completed";
+            }
+            return;
+          }
+        }
+
+        let finiteSampledHeights = 0;
+        let invalidSampledHeights = 0;
+        let terrainSampleAttempts = 0;
+        const terrainPhase = startWindDiagnosticPhase(
+          "arrows.terrain-sampling",
+          {
+            rebuildId,
+            generation,
+            requestedPositions: samplingMisses.length,
+          },
+        );
+        try {
+          const sampled = await sampleTerrainHeights(
+            terrainProvider,
+            samplingMisses,
+            (key, height) => {
+              heightCacheRef.current.set(key, height);
+            },
+            () => isCurrentRebuild(),
+            (attempt) => {
+              recordWindDiagnosticEvent(
+                "arrows.terrain-sampling-attempt",
+                {
+                  rebuildId,
+                  generation,
+                  attempt: attempt.attempt,
+                  requestedPositions: attempt.requestedPositions,
+                  finiteSampledHeights: attempt.finiteSampledHeights,
+                  invalidSampledHeights: attempt.invalidSampledHeights,
+                },
+              );
+            },
+          );
+          finiteSampledHeights = sampled.finiteSampledHeights;
+          invalidSampledHeights = sampled.invalidSampledHeights;
+          terrainSampleAttempts = sampled.attempts;
+          finishWindDiagnosticPhase(terrainPhase, {
+            rebuildId,
+            generation,
+            attempts: terrainSampleAttempts,
+            returnedPositions:
+              finiteSampledHeights + invalidSampledHeights,
+            finiteSampledHeights,
+            invalidSampledHeights,
+          });
+        } catch (error) {
+          finishWindDiagnosticPhase(terrainPhase, {
+            rebuildId,
+            generation,
+            error: String(error),
+          });
+          recordWindDiagnosticEvent("arrows.terrain-sampling-error", {
+            rebuildId,
+            generation,
+            error: String(error),
+          });
+          console.warn("Unable to sample terrain for wind arrows", error);
+          if (!published && isCurrentRebuild()) {
+            lastRequestedStepRef.current = -1;
+            disposition = "terrain-error";
+          }
           return;
         }
 
+        if (!isCurrentRebuild()) {
+          abandonInFlightRebuild();
+          return;
+        }
+
+        samplingMisses = missingHeightRequests(
+          samplingCoordinates,
+          heightCacheRef.current,
+        );
+        cacheHits = samplingCoordinates.size - samplingMisses.length;
+        const unresolvedDisplay = missingHeightRequests(
+          displayCoordinates,
+          heightCacheRef.current,
+        );
         if (
-          pendingSamples.length > 0 &&
+          !published &&
           finiteSampledHeights === 0 &&
-          nextHeightCache.size === 0
+          unresolvedDisplay.length > 0
         ) {
           lastRequestedStepRef.current = -1;
           disposition = "terrain-unavailable";
@@ -301,13 +488,10 @@ export default function WindArrowOverlay({
             generation,
             attempts: terrainSampleAttempts,
           });
-          if (
-            canScheduleEmptyRetry &&
-            generation === generationRef.current
-          ) {
+          if (canScheduleEmptyRetry) {
             emptyTerrainRetryTimerRef.current = window.setTimeout(() => {
               emptyTerrainRetryTimerRef.current = null;
-              if (generation !== generationRef.current) return;
+              if (!isCurrentRebuild()) return;
               void rebuildArrowsRef.current(
                 step,
                 renderSettings,
@@ -320,124 +504,15 @@ export default function WindArrowOverlay({
           return;
         }
 
-        const collectionPhase = startWindDiagnosticPhase(
-          "arrows.collection-construction",
-          { rebuildId, generation },
-        );
-        const collectionResult = buildPolylineCollection(
-          arrows,
-          nextHeightCache,
-          renderHeightAboveGround + renderSettings.visualLiftM,
-          renderSettings.lineWidthPx,
-          windData.width,
-          windData.height,
-        );
-        const { collection } = collectionResult;
-        const collectionId = getWindDiagnosticObjectId(
-          collection,
-          "collection",
-        );
-        finishWindDiagnosticPhase(collectionPhase, {
-          rebuildId,
-          generation,
-          collectionId,
-          ...collectionResult.stats,
-        });
-
-        collection.show = visibleRef.current;
-        const addPhase = startWindDiagnosticPhase(
-          "arrows.primitive-add",
-          { rebuildId, generation, collectionId },
-        );
-        viewer.scene.primitives.add(collection);
-        finishWindDiagnosticPhase(addPhase, {
-          rebuildId,
-          generation,
-          collectionId,
-          primitiveCountAfterAdd: viewer.scene.primitives.length,
-        });
-        markWindSceneMutation("arrows.collection-added", {
-          rebuildId,
-          generation,
-          collectionId,
-          polylineCount: collection.length,
-        });
-
-        if (import.meta.env.DEV) {
-          const firstPostRenderStartedAt = performance.now();
-          const removePostRenderListener =
-            viewer.scene.postRender.addEventListener(() => {
-              removePostRenderListener();
-              recordWindDiagnosticEvent(
-                "arrows.collection-first-post-render",
-                {
-                  rebuildId,
-                  generation,
-                  collectionId,
-                  durationMs:
-                    performance.now() - firstPostRenderStartedAt,
-                  isCurrent:
-                    polylineCollectionRef.current === collection,
-                },
-              );
-            });
-        }
-
-        const previousCollection = polylineCollectionRef.current;
-        const previousCollectionId = previousCollection
-          ? getWindDiagnosticObjectId(previousCollection, "collection")
-          : null;
-        const primitiveCountBeforeSwap =
-          viewer.scene.primitives.length;
-        polylineCollectionRef.current = collection;
-        heightCacheRef.current = nextHeightCache;
-        setLatestWindCollection(collectionId);
-
-        const removalPhase = startWindDiagnosticPhase(
-          "arrows.collection-removal",
-          {
-            rebuildId,
-            generation,
-            previousCollectionId,
-          },
-        );
-        const removedPrevious = removeCollection(
-          viewer,
-          previousCollection,
-        );
-        finishWindDiagnosticPhase(removalPhase, {
-          rebuildId,
-          generation,
-          previousCollectionId,
-          removedPrevious,
-          primitiveCountAfterRemoval:
-            viewer.scene.primitives.length,
-        });
-
-        recordWindDiagnosticEvent("arrows.collection-swap", {
-          rebuildId,
-          generation,
-          collectionId,
-          previousCollectionId,
-          primitiveCountBeforeSwap,
-          primitiveCountAfterSwap: viewer.scene.primitives.length,
-          cacheSize: nextHeightCache.size,
-        });
-        updateWindDiagnosticContext({
-          arrowCollection: {
-            collectionId,
-            generation,
-            step,
-            selection: stats,
-            uniqueCoordinates: coordinates.size,
+        if (!published) {
+          published = publishCollection(
             cacheHits,
-            cacheMisses: pendingSamples.length,
+            samplingMisses.length,
             finiteSampledHeights,
             invalidSampledHeights,
-            ...collectionResult.stats,
-          },
-        });
-        disposition = "completed";
+          );
+          if (published) disposition = "completed";
+        }
       } finally {
         finishWindDiagnosticPhase(totalPhase, {
           rebuildId,
@@ -608,6 +683,31 @@ export default function WindArrowOverlay({
   }, [visible]);
 
   return null;
+}
+
+function settingsForFullGridStep(
+  settings: ArrowVisualizationSettings,
+): ArrowVisualizationSettings {
+  if (settings.minimumSpeedMps === 0) return settings;
+  return { ...settings, minimumSpeedMps: 0 };
+}
+
+function missingHeightRequests(
+  coordinates: Map<string, GeographicCoordinate>,
+  cache: Map<string, number>,
+): TerrainHeightRequest[] {
+  const pending: TerrainHeightRequest[] = [];
+  for (const [key, coordinate] of coordinates) {
+    if (cache.has(key)) continue;
+    pending.push({
+      key,
+      position: Cartographic.fromDegrees(
+        coordinate.longitude,
+        coordinate.latitude,
+      ),
+    });
+  }
+  return pending;
 }
 
 function delay(milliseconds: number): Promise<void> {
