@@ -46,6 +46,7 @@ import {
   recordWindDiagnosticEvent,
   subscribeWindDiagnostics,
 } from "@/lib/wind-visualization-diagnostics";
+import { sampleMostDetailedHeight } from "@/lib/terrain-sample";
 
 interface WindVisualizationTuningPanelProps {
   settings: WindVisualizationSettings;
@@ -70,6 +71,11 @@ type NumericArrowSetting = Exclude<
   "densityMode"
 >;
 
+const METERS_PER_DEGREE_LATITUDE = 111_320;
+const LOW_CLEARANCE_M = 400;
+const LOW_SOUTH_OFFSET_M = 2_000;
+const OBLIQUE_SOUTH_OFFSET_M = 6_000;
+
 interface CameraPreset {
   id: string;
   accessibleName: string;
@@ -77,12 +83,20 @@ interface CameraPreset {
   altitude: number;
   headingDegrees: number;
   pitchDegrees: number;
+  southOffsetM: number;
+  heightAboveTerrainM: number | null;
 }
 
 const CAMERA_PRESETS: CameraPreset[] = [
   cameraPreset("overhead", "Camera: overhead", "Overhead", 30_000, -90),
-  cameraPreset("oblique", "Camera: oblique", "Oblique", 12_000, -45),
-  cameraPreset("low", "Camera: low", "Low", 3_000, -15),
+  cameraPreset("oblique", "Camera: oblique", "Oblique", 12_000, -45, {
+    southOffsetM: OBLIQUE_SOUTH_OFFSET_M,
+    heightAboveTerrainM: null,
+  }),
+  cameraPreset("low", "Camera: low", "Low", 0, -15, {
+    southOffsetM: LOW_SOUTH_OFFSET_M,
+    heightAboveTerrainM: LOW_CLEARANCE_M,
+  }),
   cameraPreset(
     "reset-baseline",
     "Camera: reset baseline",
@@ -262,25 +276,23 @@ export default function WindVisualizationTuningPanel({
       toast.error("Cesium viewer is not ready");
       return;
     }
-
-    markWindSceneMutation("ui.camera-preset", {
-      preset: preset.id,
-      altitude: preset.altitude,
-      pitchDegrees: preset.pitchDegrees,
-    });
-    viewer.camera.setView({
-      destination: Cartesian3.fromDegrees(
+    if (preset.southOffsetM === 0) {
+      placeCamera(
+        viewer,
         centerLongitude,
         centerLatitude,
         preset.altitude,
-      ),
-      orientation: {
-        heading: CesiumMath.toRadians(preset.headingDegrees),
-        pitch: CesiumMath.toRadians(preset.pitchDegrees),
-        roll: 0,
-      },
-    });
-    viewer.scene.requestRender();
+        preset.pitchDegrees,
+        preset.id,
+      );
+      return;
+    }
+    void placeCameraRelativeToTerrain(
+      viewer,
+      preset,
+      centerLongitude,
+      centerLatitude,
+    );
   };
 
   const resetDiagnosticBaseline = () => {
@@ -696,6 +708,10 @@ function cameraPreset(
   label: string,
   altitude: number,
   pitchDegrees: number,
+  framing?: {
+    southOffsetM: number;
+    heightAboveTerrainM: number | null;
+  },
 ): CameraPreset {
   return {
     id,
@@ -704,5 +720,80 @@ function cameraPreset(
     altitude,
     headingDegrees: 0,
     pitchDegrees,
+    southOffsetM: framing?.southOffsetM ?? 0,
+    heightAboveTerrainM: framing?.heightAboveTerrainM ?? null,
   };
+}
+
+async function placeCameraRelativeToTerrain(
+  viewer: CesiumViewer,
+  preset: CameraPreset,
+  centerLongitude: number,
+  centerLatitude: number,
+): Promise<void> {
+  const terrainHeight = await sampleMostDetailedHeight(
+    viewer.terrainProvider,
+    centerLongitude,
+    centerLatitude,
+  );
+  if (viewer.isDestroyed()) return;
+  if (terrainHeight === null) {
+    toast.error("Terrain height is not available yet");
+    return;
+  }
+
+  const cameraHeight =
+    preset.heightAboveTerrainM === null
+      ? preset.altitude
+      : terrainHeight + preset.heightAboveTerrainM;
+  const pitchDegrees = pitchTowardTarget(
+    preset.southOffsetM,
+    cameraHeight,
+    terrainHeight,
+  );
+  const cameraLatitude =
+    centerLatitude - preset.southOffsetM / METERS_PER_DEGREE_LATITUDE;
+  placeCamera(
+    viewer,
+    centerLongitude,
+    cameraLatitude,
+    cameraHeight,
+    pitchDegrees,
+    preset.id,
+  );
+}
+
+function pitchTowardTarget(
+  horizontalDistanceM: number,
+  cameraHeightM: number,
+  targetHeightM: number,
+): number {
+  const drop = cameraHeightM - targetHeightM;
+  return -CesiumMath.toDegrees(Math.atan2(drop, horizontalDistanceM));
+}
+
+function placeCamera(
+  viewer: CesiumViewer,
+  longitude: number,
+  latitude: number,
+  altitude: number,
+  pitchDegrees: number,
+  presetId: string,
+): void {
+  markWindSceneMutation("ui.camera-preset", {
+    preset: presetId,
+    altitude,
+    pitchDegrees,
+    longitude,
+    latitude,
+  });
+  viewer.camera.setView({
+    destination: Cartesian3.fromDegrees(longitude, latitude, altitude),
+    orientation: {
+      heading: 0,
+      pitch: CesiumMath.toRadians(pitchDegrees),
+      roll: 0,
+    },
+  });
+  viewer.scene.requestRender();
 }

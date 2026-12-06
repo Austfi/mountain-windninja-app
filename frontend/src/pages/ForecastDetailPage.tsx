@@ -404,9 +404,9 @@ export default function ForecastDetailPage() {
               )}
               <div className="flex gap-1">
                 <Button
-                  variant={windVizMode === "arrows" ? "default" : "outline"}
+                  variant="outline"
                   size="sm"
-                  className="gap-1.5 bg-background/90 backdrop-blur-sm"
+                  className={modeButtonClass(windVizMode === "arrows")}
                   onClick={() =>
                     handleVisualizationModeChange("arrows")
                   }
@@ -415,9 +415,9 @@ export default function ForecastDetailPage() {
                   Arrows
                 </Button>
                 <Button
-                  variant={windVizMode === "particles" ? "default" : "outline"}
+                  variant="outline"
                   size="sm"
-                  className="gap-1.5 bg-background/90 backdrop-blur-sm"
+                  className={modeButtonClass(windVizMode === "particles")}
                   onClick={() =>
                     handleVisualizationModeChange("particles")
                   }
@@ -537,6 +537,12 @@ export default function ForecastDetailPage() {
       </div>
     </div>
   );
+}
+
+function modeButtonClass(isSelected: boolean): string {
+  const surface =
+    "gap-1.5 bg-background/90 text-foreground backdrop-blur-sm";
+  return isSelected ? `${surface} border-primary` : surface;
 }
 
 function Row({ label, value }: { label: string; value: string }) {

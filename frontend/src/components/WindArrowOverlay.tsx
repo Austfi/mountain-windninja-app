@@ -15,6 +15,7 @@ import {
   type ArrowData,
   type GeographicCoordinate,
 } from "@/lib/wind-arrows";
+import { enqueueTerrainSample } from "@/lib/terrain-sample";
 import type { ArrowVisualizationSettings } from "@/lib/wind-visualization-settings";
 import {
   beginWindDiagnosticRebuild,
@@ -51,7 +52,7 @@ type RebuildArrows = (
   renderSettings: ArrowVisualizationSettings,
   renderHeightAboveGround: number,
   trigger: string,
-  canScheduleEmptyRetry?: boolean,
+  canScheduleTerrainRetry?: boolean,
 ) => Promise<void>;
 
 interface WindArrowOverlayProps {
@@ -82,7 +83,7 @@ export default function WindArrowOverlay({
   const heightAboveGroundRef = useRef(heightAboveGround);
   const visibleRef = useRef(visible);
   const rebuildArrowsRef = useRef<RebuildArrows>(async () => {});
-  const emptyTerrainRetryTimerRef = useRef<number | null>(null);
+  const terrainRetryTimerRef = useRef<number | null>(null);
   const previousRenderInputsRef = useRef<{
     viewer: CesiumViewer;
     windData: WindFieldResponse;
@@ -105,13 +106,13 @@ export default function WindArrowOverlay({
       renderSettings,
       renderHeightAboveGround,
       trigger,
-      canScheduleEmptyRetry = true,
+      canScheduleTerrainRetry = true,
     ) => {
       if (!viewer || !windData) return;
 
-      if (emptyTerrainRetryTimerRef.current !== null) {
-        window.clearTimeout(emptyTerrainRetryTimerRef.current);
-        emptyTerrainRetryTimerRef.current = null;
+      if (terrainRetryTimerRef.current !== null) {
+        window.clearTimeout(terrainRetryTimerRef.current);
+        terrainRetryTimerRef.current = null;
       }
 
       const generation = ++generationRef.current;
@@ -221,13 +222,15 @@ export default function WindArrowOverlay({
           finiteSampled: number,
           invalidSampled: number,
         ): boolean => {
-          const collectionPhase = startWindDiagnosticPhase(
-            "arrows.collection-construction",
-            { rebuildId, generation },
-          );
           const unresolvedDisplay = missingHeightRequests(
             displayCoordinates,
             heightCacheRef.current,
+          );
+          if (unresolvedDisplay.length > 0) return false;
+
+          const collectionPhase = startWindDiagnosticPhase(
+            "arrows.collection-construction",
+            { rebuildId, generation },
           );
           const collectionResult = buildPolylineCollection(
             arrows,
@@ -248,13 +251,6 @@ export default function WindArrowOverlay({
             collectionId,
             ...collectionResult.stats,
           });
-          if (
-            collectionResult.stats.renderedArrows === 0 &&
-            unresolvedDisplay.length > 0
-          ) {
-            return false;
-          }
-
           collection.show = visibleRef.current;
           const addPhase = startWindDiagnosticPhase(
             "arrows.primitive-add",
@@ -476,21 +472,20 @@ export default function WindArrowOverlay({
           displayCoordinates,
           heightCacheRef.current,
         );
-        if (
-          !published &&
-          finiteSampledHeights === 0 &&
-          unresolvedDisplay.length > 0
-        ) {
+        if (!published && unresolvedDisplay.length > 0) {
           lastRequestedStepRef.current = -1;
           disposition = "terrain-unavailable";
-          recordWindDiagnosticEvent("arrows.terrain-sample-empty", {
+          recordWindDiagnosticEvent("arrows.terrain-sample-incomplete", {
             rebuildId,
             generation,
             attempts: terrainSampleAttempts,
+            finiteSampledHeights,
+            invalidSampledHeights,
+            unresolvedDisplay: unresolvedDisplay.length,
           });
-          if (canScheduleEmptyRetry) {
-            emptyTerrainRetryTimerRef.current = window.setTimeout(() => {
-              emptyTerrainRetryTimerRef.current = null;
+          if (canScheduleTerrainRetry) {
+            terrainRetryTimerRef.current = window.setTimeout(() => {
+              terrainRetryTimerRef.current = null;
               if (!isCurrentRebuild()) return;
               void rebuildArrowsRef.current(
                 step,
@@ -607,9 +602,9 @@ export default function WindArrowOverlay({
       updateWindDiagnosticContext({ arrowCollection: null });
       heightCacheRef.current.clear();
       terrainProviderRef.current = null;
-      if (emptyTerrainRetryTimerRef.current !== null) {
-        window.clearTimeout(emptyTerrainRetryTimerRef.current);
-        emptyTerrainRetryTimerRef.current = null;
+      if (terrainRetryTimerRef.current !== null) {
+        window.clearTimeout(terrainRetryTimerRef.current);
+        terrainRetryTimerRef.current = null;
       }
     };
   }, [
@@ -744,10 +739,14 @@ async function sampleTerrainHeights(
     }
 
     attempts = attempt;
-    const sampledPositions = await sampleTerrainMostDetailed(
-      terrainProvider,
-      remaining.map((request) => request.position),
-    );
+    const sampledPositions = await enqueueTerrainSample(() => {
+      if (!shouldContinue()) return Promise.resolve(null);
+      return sampleTerrainMostDetailed(
+        terrainProvider,
+        remaining.map((request) => request.position),
+      );
+    });
+    if (!sampledPositions || !shouldContinue()) break;
     const stillMissing: TerrainHeightRequest[] = [];
     let attemptFinite = 0;
     for (let index = 0; index < remaining.length; index += 1) {
