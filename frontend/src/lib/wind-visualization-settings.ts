@@ -24,7 +24,7 @@ const particleControlSchema = z
   .max(PARTICLE_CONTROL_MAX);
 
 const PARTICLE_CONTROL_SCALE = {
-  speed: 1 / 8,
+  speed: 1 / 128,
   trailWidth: 0.05,
   trailLength: 0.5,
   dropRate: 0.01 / 8,
