@@ -20,6 +20,7 @@ import {
   PIN_COLOR,
 } from "@/lib/cesium-utils";
 import DomainOverlay from "@/components/DomainOverlay";
+import GlobeLoadGate from "@/components/GlobeLoadGate";
 import {
   getWindDiagnosticObjectId,
   markWindSceneMutation,
@@ -197,34 +198,37 @@ export default function CesiumDetailMap({
   );
 
   return (
-    <Viewer
-      ref={viewerRefCallback}
-      terrainProvider={terrainProvider}
-      timeline={false}
-      animation={false}
-      homeButton={false}
-      sceneModePicker={false}
-      baseLayerPicker={false}
-      geocoder={false}
-      navigationHelpButton={false}
-      fullscreenButton={false}
-      infoBox={false}
-      selectionIndicator={false}
-      scene3DOnly
-      style={{ width: "100%", height: "100%" }}
-    >
-      <Entity position={pinPosition} name="Forecast location">
-        <PointGraphics
-          pixelSize={12}
-          color={PIN_COLOR}
-          outlineColor={Color.WHITE}
-          outlineWidth={2}
-          heightReference={HeightReference.CLAMP_TO_GROUND}
-        />
-      </Entity>
+    <div className="relative h-full w-full">
+      <Viewer
+        ref={viewerRefCallback}
+        terrainProvider={terrainProvider}
+        timeline={false}
+        animation={false}
+        homeButton={false}
+        sceneModePicker={false}
+        baseLayerPicker={false}
+        geocoder={false}
+        navigationHelpButton={false}
+        fullscreenButton={false}
+        infoBox={false}
+        selectionIndicator={false}
+        scene3DOnly
+        style={{ width: "100%", height: "100%" }}
+      >
+        <Entity position={pinPosition} name="Forecast location">
+          <PointGraphics
+            pixelSize={12}
+            color={PIN_COLOR}
+            outlineColor={Color.WHITE}
+            outlineWidth={2}
+            heightReference={HeightReference.CLAMP_TO_GROUND}
+          />
+        </Entity>
 
-      <DomainOverlay rectangle={domainRectangle} />
-    </Viewer>
+        <DomainOverlay rectangle={domainRectangle} />
+      </Viewer>
+      <GlobeLoadGate viewer={diagnosticViewer} />
+    </div>
   );
 }
 

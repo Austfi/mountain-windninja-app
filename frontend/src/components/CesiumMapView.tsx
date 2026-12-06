@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   Viewer,
   Entity,
@@ -26,6 +26,7 @@ import {
   SAVED_MARKER_COLOR,
 } from "@/lib/cesium-utils";
 import DomainOverlay from "@/components/DomainOverlay";
+import GlobeLoadGate from "@/components/GlobeLoadGate";
 
 interface CesiumMapViewProps {
   selectedLocation: SelectedLocation | null;
@@ -49,17 +50,19 @@ export default function CesiumMapView({
 }: CesiumMapViewProps) {
   const viewerRef = useRef<CesiumViewer>(null);
   const hasInitialized = useRef(false);
+  const [viewer, setViewer] = useState<CesiumViewer | null>(null);
 
-  const viewerCallback = useCallback((viewer: CesiumViewer | null) => {
-    if (!viewer || hasInitialized.current) return;
+  const viewerCallback = useCallback((nextViewer: CesiumViewer | null) => {
+    setViewer(nextViewer);
+    if (!nextViewer || hasInitialized.current) return;
     hasInitialized.current = true;
 
     if (import.meta.env.DEV) {
-      (window as unknown as Record<string, unknown>).__cesiumViewer = viewer;
+      (window as unknown as Record<string, unknown>).__cesiumViewer = nextViewer;
     }
 
-    enableTerrainDepthTest(viewer);
-    viewer.camera.setView({
+    enableTerrainDepthTest(nextViewer);
+    nextViewer.camera.setView({
       destination: INITIAL_DESTINATION,
       orientation: INITIAL_ORIENTATION,
     });
@@ -68,7 +71,7 @@ export default function CesiumMapView({
       url: "https://basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}@2x.png",
       credit: "CartoDB",
     });
-    viewer.imageryLayers.addImageryProvider(labelsOverlay);
+    nextViewer.imageryLayers.addImageryProvider(labelsOverlay);
   }, []);
 
   const handleClick = useCallback(
@@ -116,61 +119,64 @@ export default function CesiumMapView({
   );
 
   return (
-    <Viewer
-      ref={(ref) => {
-        (viewerRef as React.MutableRefObject<CesiumViewer | null>).current =
-          ref?.cesiumElement ?? null;
-        viewerCallback(ref?.cesiumElement ?? null);
-      }}
-      terrainProvider={terrainProvider}
-      timeline={false}
-      animation={false}
-      homeButton={false}
-      sceneModePicker={false}
-      baseLayerPicker={false}
-      geocoder={false}
-      navigationHelpButton={false}
-      fullscreenButton={false}
-      infoBox={false}
-      selectionIndicator={false}
-      style={{ width: "100%", height: "100%", cursor: "crosshair" }}
-    >
-      <ScreenSpaceEventHandler>
-        <ScreenSpaceEvent
-          action={handleClick}
-          type={ScreenSpaceEventType.LEFT_CLICK}
-        />
-      </ScreenSpaceEventHandler>
-
-      {savedLocations.map((loc) => (
-        <Entity
-          key={loc.id}
-          position={Cartesian3.fromDegrees(loc.longitude, loc.latitude)}
-          name={loc.label ?? undefined}
-        >
-          <PointGraphics
-            pixelSize={10}
-            color={SAVED_MARKER_COLOR}
-            outlineColor={Color.WHITE}
-            outlineWidth={2}
-            heightReference={HeightReference.CLAMP_TO_GROUND}
+    <div className="relative h-full w-full">
+      <Viewer
+        ref={(ref) => {
+          (viewerRef as React.MutableRefObject<CesiumViewer | null>).current =
+            ref?.cesiumElement ?? null;
+          viewerCallback(ref?.cesiumElement ?? null);
+        }}
+        terrainProvider={terrainProvider}
+        timeline={false}
+        animation={false}
+        homeButton={false}
+        sceneModePicker={false}
+        baseLayerPicker={false}
+        geocoder={false}
+        navigationHelpButton={false}
+        fullscreenButton={false}
+        infoBox={false}
+        selectionIndicator={false}
+        style={{ width: "100%", height: "100%", cursor: "crosshair" }}
+      >
+        <ScreenSpaceEventHandler>
+          <ScreenSpaceEvent
+            action={handleClick}
+            type={ScreenSpaceEventType.LEFT_CLICK}
           />
-        </Entity>
-      ))}
+        </ScreenSpaceEventHandler>
 
-      {pinPosition && (
-        <Entity position={pinPosition} name="Selected location">
-          <PointGraphics
-            pixelSize={14}
-            color={PIN_COLOR}
-            outlineColor={Color.WHITE}
-            outlineWidth={3}
-            heightReference={HeightReference.CLAMP_TO_GROUND}
-          />
-        </Entity>
-      )}
+        {savedLocations.map((loc) => (
+          <Entity
+            key={loc.id}
+            position={Cartesian3.fromDegrees(loc.longitude, loc.latitude)}
+            name={loc.label ?? undefined}
+          >
+            <PointGraphics
+              pixelSize={10}
+              color={SAVED_MARKER_COLOR}
+              outlineColor={Color.WHITE}
+              outlineWidth={2}
+              heightReference={HeightReference.CLAMP_TO_GROUND}
+            />
+          </Entity>
+        ))}
 
-      {domainRectangle && <DomainOverlay rectangle={domainRectangle} />}
-    </Viewer>
+        {pinPosition && (
+          <Entity position={pinPosition} name="Selected location">
+            <PointGraphics
+              pixelSize={14}
+              color={PIN_COLOR}
+              outlineColor={Color.WHITE}
+              outlineWidth={3}
+              heightReference={HeightReference.CLAMP_TO_GROUND}
+            />
+          </Entity>
+        )}
+
+        {domainRectangle && <DomainOverlay rectangle={domainRectangle} />}
+      </Viewer>
+      <GlobeLoadGate viewer={viewer} />
+    </div>
   );
 }
