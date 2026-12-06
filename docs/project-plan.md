@@ -203,7 +203,7 @@ Full design in the plan file. Backend + frontend implemented:
 *Particle animation (secondary mode):*
 - `WindOverlay` — imperative cesium-wind-layer `WindLayer` lifecycle. The layer is created with the viewer and updated when the timestep changes. Dev Tune settings apply through `updateOptions`, which rebuilds the particle texture when the texture size changes.
 - `WindSpeedRaster` — in Particles mode, drapes a translucent speed wash on the wind-field bounds. Each cell uses `hypot(u, v)` and the same blue-to-red ramp as the arrows and legend. Exact zero vectors stay transparent.
-- Dev Tune panel, in Particles mode, keeps lift in metres. Speed, trail width, trail length, drop rate, slow-particle drop, and particle amount are 1–16 controls, scaled to the wind-layer values underneath. Defaults are lift 0 m, speed 8, width 4–10, length 4–8, drop rate 8, slow drop 8, and particle amount 8.
+- Dev Tune panel, in Particles mode, keeps lift in metres. Speed, trail width, trail length, drop rate, slow-particle drop, and particle amount are 1–16 controls, scaled to the wind-layer values underneath. Defaults are lift 0 m, speed 8, width 4–10, length 2–2, drop rate 8, slow drop 8, and particle amount 8. Particles are pale dashes of equal length, and the speed wash carries the color. At the overhead camera the drawn streak is still long because the layer stretches each dash by how far the particle moves between frames. Stored Tune settings keep their previous length until Reset.
 
 *Shared:*
 - `WindFieldResponse` type, `getWindField()` API function, `useWindField` hook with `staleTime: Infinity` (immutable per-timestep data)

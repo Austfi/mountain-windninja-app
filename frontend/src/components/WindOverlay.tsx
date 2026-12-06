@@ -18,14 +18,7 @@ import {
   updateWindDiagnosticContext,
 } from "@/lib/wind-visualization-diagnostics";
 
-const WIND_COLORS = [
-  "#3b82f6", // blue (calm)
-  "#22d3ee", // cyan
-  "#22c55e", // green
-  "#eab308", // yellow
-  "#f97316", // orange
-  "#ef4444", // red (strong)
-];
+const PARTICLE_COLOR = "rgba(255, 255, 255, 0.85)";
 
 interface WindOverlayProps {
   viewer: CesiumViewer | null;
@@ -236,7 +229,7 @@ function buildParticleLayerOptions(
   return {
     ...toWindLayerParticleValues(settings),
     particleHeight: ellipsoidHeight,
-    colors: WIND_COLORS,
+    colors: [PARTICLE_COLOR],
     flipY: false,
     useViewerBounds: false,
     dynamic: true,
