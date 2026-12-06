@@ -21,6 +21,7 @@ import {
 } from "@/lib/cesium-utils";
 import DomainOverlay from "@/components/DomainOverlay";
 import GlobeLoadGate from "@/components/GlobeLoadGate";
+import { watchGroundGeometry } from "@/lib/ground-geometry-retry";
 import {
   getWindDiagnosticObjectId,
   markWindSceneMutation,
@@ -44,6 +45,7 @@ export default function CesiumDetailMap({
   onViewerReady,
 }: CesiumDetailMapProps) {
   const viewerRef = useRef<CesiumViewer>(null);
+  const [viewer, setViewer] = useState<CesiumViewer | null>(null);
   const [diagnosticViewer, setDiagnosticViewer] =
     useState<CesiumViewer | null>(null);
 
@@ -54,6 +56,7 @@ export default function CesiumDetailMap({
 
       const previousViewer = viewerRef.current;
       viewerRef.current = viewer;
+      setViewer(viewer);
       if (import.meta.env.DEV) {
         setDiagnosticViewer(viewer);
         recordWindDiagnosticEvent("viewer.ref-change", {
@@ -186,6 +189,11 @@ export default function CesiumDetailMap({
       });
     };
   }, [diagnosticViewer]);
+
+  useEffect(() => {
+    if (!viewer || viewer.isDestroyed()) return;
+    return watchGroundGeometry(viewer);
+  }, [viewer]);
 
   const pinPosition = useMemo(
     () => Cartesian3.fromDegrees(longitude, latitude),

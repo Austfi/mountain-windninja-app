@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Viewer,
   Entity,
@@ -27,6 +27,7 @@ import {
 } from "@/lib/cesium-utils";
 import DomainOverlay from "@/components/DomainOverlay";
 import GlobeLoadGate from "@/components/GlobeLoadGate";
+import { watchGroundGeometry } from "@/lib/ground-geometry-retry";
 
 interface CesiumMapViewProps {
   selectedLocation: SelectedLocation | null;
@@ -73,6 +74,11 @@ export default function CesiumMapView({
     });
     nextViewer.imageryLayers.addImageryProvider(labelsOverlay);
   }, []);
+
+  useEffect(() => {
+    if (!viewer || viewer.isDestroyed()) return;
+    return watchGroundGeometry(viewer);
+  }, [viewer]);
 
   const handleClick = useCallback(
     (
