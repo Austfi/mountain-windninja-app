@@ -202,7 +202,7 @@ Full design in the plan file. Backend + frontend implemented:
 
 *Particle animation (secondary mode):*
 - `WindOverlay` — imperative cesium-wind-layer `WindLayer` lifecycle. The layer is created with the viewer and updated when the timestep changes. Dev Tune settings apply through `updateOptions`, which rebuilds the particle texture when the texture size changes.
-- Dev Tune panel, in Particles mode, controls lift, speed, trail width, trail length, drop rate, slow-particle drop bump, and texture size. Defaults are lift 0 m, speed 1, width 2–6 px, length 40–200 px, drop rate 0.01, drop bump 0.005, and texture size 64.
+- Dev Tune panel, in Particles mode, keeps lift in metres. Speed, trail width, trail length, drop rate, slow-particle drop, and particle amount are 1–16 controls, scaled to the wind-layer values underneath. Defaults are lift 0 m, speed 8, width 4–10, length 4–8, drop rate 8, slow drop 8, and particle amount 8.
 
 *Shared:*
 - `WindFieldResponse` type, `getWindField()` API function, `useWindField` hook with `staleTime: Infinity` (immutable per-timestep data)

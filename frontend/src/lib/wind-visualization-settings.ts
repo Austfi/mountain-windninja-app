@@ -14,29 +14,47 @@ const arrowVisualizationSettingsSchema = z
   })
   .strict();
 
+export const PARTICLE_CONTROL_MIN = 1;
+export const PARTICLE_CONTROL_MAX = 16;
+
+const particleControlSchema = z
+  .number()
+  .int()
+  .min(PARTICLE_CONTROL_MIN)
+  .max(PARTICLE_CONTROL_MAX);
+
+const PARTICLE_CONTROL_SCALE = {
+  speed: 1 / 8,
+  trailWidth: 0.05,
+  trailLength: 0.5,
+  dropRate: 0.01 / 8,
+  slowDrop: 0.005 / 8,
+  particleAmount: 8,
+};
+
 const DEFAULT_PARTICLE_SETTINGS = {
   visualLiftM: 0,
-  speedFactor: 1,
-  lineWidthMinPx: 2,
-  lineWidthMaxPx: 6,
-  lineLengthMin: 40,
-  lineLengthMax: 200,
-  dropRate: 0.01,
-  dropRateBump: 0.005,
-  particlesTextureSize: 64,
+  speed: 8,
+  trailWidthMin: 4,
+  trailWidthMax: 10,
+  trailLengthMin: 4,
+  trailLengthMax: 8,
+  dropRate: 8,
+  slowDrop: 8,
+  particleAmount: 8,
 };
 
 const particleVisualizationSettingsSchema = z
   .object({
     visualLiftM: z.number().min(0).max(1_000),
-    speedFactor: z.number().min(0.1).max(8),
-    lineWidthMinPx: z.number().min(0.5).max(20),
-    lineWidthMaxPx: z.number().min(0.5).max(20),
-    lineLengthMin: z.number().min(5).max(500),
-    lineLengthMax: z.number().min(5).max(500),
-    dropRate: z.number().min(0).max(0.1),
-    dropRateBump: z.number().min(0).max(0.1),
-    particlesTextureSize: z.number().int().min(16).max(128),
+    speed: particleControlSchema,
+    trailWidthMin: particleControlSchema,
+    trailWidthMax: particleControlSchema,
+    trailLengthMin: particleControlSchema,
+    trailLengthMax: particleControlSchema,
+    dropRate: particleControlSchema,
+    slowDrop: particleControlSchema,
+    particleAmount: particleControlSchema,
   })
   .strict();
 
@@ -51,9 +69,10 @@ export const windVisualizationSettingsSchema = z
   .strict()
   .refine(
     (settings) =>
-      settings.particles.lineWidthMinPx <=
-        settings.particles.lineWidthMaxPx &&
-      settings.particles.lineLengthMin <= settings.particles.lineLengthMax,
+      settings.particles.trailWidthMin <=
+        settings.particles.trailWidthMax &&
+      settings.particles.trailLengthMin <=
+        settings.particles.trailLengthMax,
     "Minimum trail size must not exceed its maximum",
   );
 
@@ -81,6 +100,35 @@ const DEFAULT_ARROW_SETTINGS: ArrowVisualizationSettings = {
   fixedGridStep: 4,
   adaptiveDensityMultiplier: 1,
 };
+
+export interface WindLayerParticleValues {
+  particlesTextureSize: number;
+  lineWidth: { min: number; max: number };
+  lineLength: { min: number; max: number };
+  speedFactor: number;
+  dropRate: number;
+  dropRateBump: number;
+}
+
+export function toWindLayerParticleValues(
+  settings: ParticleVisualizationSettings,
+): WindLayerParticleValues {
+  const scale = PARTICLE_CONTROL_SCALE;
+  return {
+    particlesTextureSize: settings.particleAmount * scale.particleAmount,
+    lineWidth: {
+      min: settings.trailWidthMin * scale.trailWidth,
+      max: settings.trailWidthMax * scale.trailWidth,
+    },
+    lineLength: {
+      min: settings.trailLengthMin * scale.trailLength,
+      max: settings.trailLengthMax * scale.trailLength,
+    },
+    speedFactor: settings.speed * scale.speed,
+    dropRate: settings.dropRate * scale.dropRate,
+    dropRateBump: settings.slowDrop * scale.slowDrop,
+  };
+}
 
 export function createDefaultWindVisualizationSettings(): WindVisualizationSettings {
   return {
@@ -110,10 +158,29 @@ export function loadWindVisualizationSettings(): WindVisualizationSettings {
     if (!stored) {
       return createDefaultWindVisualizationSettings();
     }
-    return parseWindVisualizationSettingsJson(stored);
+    return parseStoredWindVisualizationSettings(stored);
   } catch {
     return createDefaultWindVisualizationSettings();
   }
+}
+
+function parseStoredWindVisualizationSettings(
+  json: string,
+): WindVisualizationSettings {
+  const raw: unknown = JSON.parse(json);
+  const parsed = windVisualizationSettingsSchema.safeParse(raw);
+  if (parsed.success) return parsed.data;
+
+  const defaults = createDefaultWindVisualizationSettings();
+  if (typeof raw !== "object" || raw === null || !("arrows" in raw)) {
+    return defaults;
+  }
+  const arrows = arrowVisualizationSettingsSchema.safeParse(raw.arrows);
+  if (!arrows.success) return defaults;
+  return {
+    ...defaults,
+    arrows: arrows.data,
+  };
 }
 
 export function saveWindVisualizationSettings(

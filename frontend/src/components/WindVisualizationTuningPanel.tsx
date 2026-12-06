@@ -35,6 +35,8 @@ import { Separator } from "@/components/ui/separator";
 import {
   createDefaultWindVisualizationSettings,
   parseWindVisualizationSettingsJson,
+  PARTICLE_CONTROL_MAX,
+  PARTICLE_CONTROL_MIN,
   serializeWindVisualizationSettings,
   windVisualizationSettingsSchema,
   type ArrowVisualizationSettings,
@@ -696,109 +698,101 @@ function ParticleTuningControls({
           updateNumber("visualLiftM", value, source)
         }
       />
-      <NumberControl
+      <ParticleLevelControl
         id="particle-speed"
         label="Animation speed"
-        suffix="×"
-        help="Increase to move particles faster; reduce to make direction easier to follow."
-        value={particles.speedFactor}
-        min={0.1}
-        max={8}
-        step={0.1}
-        onChange={(value, source) =>
-          updateNumber("speedFactor", value, source)
-        }
+        help="1 is the slowest motion and 16 is the fastest."
+        value={particles.speed}
+        onChange={(value, source) => updateNumber("speed", value, source)}
       />
-      <NumberControl
+      <ParticleLevelControl
         id="particle-width-min"
         label="Minimum trail width"
-        suffix="px"
         help="Width used for the calmest wind. Keep this at or below the maximum width."
-        value={particles.lineWidthMinPx}
-        min={0.5}
-        max={20}
-        step={0.5}
+        value={particles.trailWidthMin}
         onChange={(value, source) =>
-          updateNumber("lineWidthMinPx", value, source)
+          updateNumber("trailWidthMin", value, source)
         }
       />
-      <NumberControl
+      <ParticleLevelControl
         id="particle-width-max"
         label="Maximum trail width"
-        suffix="px"
         help="Width used for the strongest wind. Keep this at or above the minimum width."
-        value={particles.lineWidthMaxPx}
-        min={0.5}
-        max={20}
-        step={0.5}
+        value={particles.trailWidthMax}
         onChange={(value, source) =>
-          updateNumber("lineWidthMaxPx", value, source)
+          updateNumber("trailWidthMax", value, source)
         }
       />
-      <NumberControl
+      <ParticleLevelControl
         id="particle-length-min"
         label="Minimum trail length"
-        suffix="px"
         help="Length used for the calmest wind. Keep this at or below the maximum length."
-        value={particles.lineLengthMin}
-        min={5}
-        max={500}
-        step={5}
+        value={particles.trailLengthMin}
         onChange={(value, source) =>
-          updateNumber("lineLengthMin", value, source)
+          updateNumber("trailLengthMin", value, source)
         }
       />
-      <NumberControl
+      <ParticleLevelControl
         id="particle-length-max"
         label="Maximum trail length"
-        suffix="px"
         help="Length used for the strongest wind. Keep this at or above the minimum length."
-        value={particles.lineLengthMax}
-        min={5}
-        max={500}
-        step={5}
+        value={particles.trailLengthMax}
         onChange={(value, source) =>
-          updateNumber("lineLengthMax", value, source)
+          updateNumber("trailLengthMax", value, source)
         }
       />
-      <NumberControl
+      <ParticleLevelControl
         id="particle-drop-rate"
         label="Drop rate"
-        suffix="rate"
-        help="Increase to shorten trails; reduce to keep particles alive longer."
+        help="1 keeps particles alive longer. 16 recycles them sooner."
         value={particles.dropRate}
-        min={0}
-        max={0.1}
-        step={0.001}
         onChange={(value, source) => updateNumber("dropRate", value, source)}
       />
-      <NumberControl
+      <ParticleLevelControl
         id="particle-drop-bump"
         label="Slow-particle drop bump"
-        suffix="rate"
-        help="Increase to recycle slow particles sooner."
-        value={particles.dropRateBump}
-        min={0}
-        max={0.1}
-        step={0.001}
-        onChange={(value, source) =>
-          updateNumber("dropRateBump", value, source)
-        }
+        help="1 lets slow particles linger. 16 recycles them sooner."
+        value={particles.slowDrop}
+        onChange={(value, source) => updateNumber("slowDrop", value, source)}
       />
-      <NumberControl
+      <ParticleLevelControl
         id="particle-count"
-        label="Particle texture size"
-        suffix="size"
-        help="Particle count is this value squared. Higher values draw more particles."
-        value={particles.particlesTextureSize}
-        min={16}
-        max={128}
-        step={8}
+        label="Particle amount"
+        help="1 draws the fewest particles and 16 draws the most."
+        value={particles.particleAmount}
         onChange={(value, source) =>
-          updateNumber("particlesTextureSize", value, source)
+          updateNumber("particleAmount", value, source)
         }
       />
     </>
+  );
+}
+
+function ParticleLevelControl({
+  id,
+  label,
+  help,
+  value,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  help: string;
+  value: number;
+  onChange: (value: number, source: "slider" | "number") => boolean;
+}) {
+  return (
+    <NumberControl
+      id={id}
+      label={label}
+      suffix=""
+      help={help}
+      value={value}
+      min={PARTICLE_CONTROL_MIN}
+      max={PARTICLE_CONTROL_MAX}
+      step={1}
+      onChange={onChange}
+    />
   );
 }
 

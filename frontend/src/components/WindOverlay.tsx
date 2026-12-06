@@ -6,7 +6,10 @@ import {
 } from "cesium-wind-layer";
 import type { Viewer as CesiumViewer } from "cesium";
 import type { WindFieldResponse } from "@/api/types";
-import type { ParticleVisualizationSettings } from "@/lib/wind-visualization-settings";
+import {
+  toWindLayerParticleValues,
+  type ParticleVisualizationSettings,
+} from "@/lib/wind-visualization-settings";
 import { sampleMostDetailedHeight } from "@/lib/terrain-sample";
 import {
   getWindDiagnosticObjectId,
@@ -231,19 +234,8 @@ function buildParticleLayerOptions(
   ellipsoidHeight: number,
 ): Partial<WindLayerOptions> {
   return {
-    particlesTextureSize: settings.particlesTextureSize,
+    ...toWindLayerParticleValues(settings),
     particleHeight: ellipsoidHeight,
-    lineWidth: {
-      min: settings.lineWidthMinPx,
-      max: settings.lineWidthMaxPx,
-    },
-    lineLength: {
-      min: settings.lineLengthMin,
-      max: settings.lineLengthMax,
-    },
-    speedFactor: settings.speedFactor,
-    dropRate: settings.dropRate,
-    dropRateBump: settings.dropRateBump,
     colors: WIND_COLORS,
     flipY: false,
     useViewerBounds: false,
