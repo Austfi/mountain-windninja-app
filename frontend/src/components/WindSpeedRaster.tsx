@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import {
-  ClassificationType,
+  HeightReference,
   ImageMaterialProperty,
   Rectangle,
   type Viewer as CesiumViewer,
@@ -37,8 +37,7 @@ export default function WindSpeedRaster({
           image: canvas,
           transparent: true,
         }),
-        classificationType: ClassificationType.TERRAIN,
-        zIndex: 1,
+        heightReference: HeightReference.CLAMP_TO_GROUND,
       },
     });
     return () => {

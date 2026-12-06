@@ -34,7 +34,7 @@ const PARTICLE_CONTROL_SCALE = {
 
 const DEFAULT_PARTICLE_SETTINGS = {
   visualLiftM: 0,
-  speed: 8,
+  speed: 2,
   trailWidthMin: 4,
   trailWidthMax: 10,
   trailLengthMin: 2,
