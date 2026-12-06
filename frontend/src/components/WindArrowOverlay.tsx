@@ -15,7 +15,10 @@ import {
   type ArrowData,
   type GeographicCoordinate,
 } from "@/lib/wind-arrows";
-import { enqueueTerrainSample } from "@/lib/terrain-sample";
+import {
+  enqueueTerrainSample,
+  terrainHeightsFor,
+} from "@/lib/terrain-sample";
 import type { ArrowVisualizationSettings } from "@/lib/wind-visualization-settings";
 import {
   beginWindDiagnosticRebuild,
@@ -76,9 +79,7 @@ export default function WindArrowOverlay({
   const cameraListenerRef = useRef<(() => void) | null>(null);
   const generationRef = useRef(0);
   const lastRequestedStepRef = useRef(-1);
-  const heightCacheRef = useRef(new Map<string, number>());
   const terrainSampleTokenRef = useRef(0);
-  const terrainProviderRef = useRef<TerrainProvider | null>(null);
   const settingsRef = useRef(settings);
   const heightAboveGroundRef = useRef(heightAboveGround);
   const visibleRef = useRef(visible);
@@ -139,13 +140,13 @@ export default function WindArrowOverlay({
 
       try {
         const terrainProvider = viewer.terrainProvider;
-        if (terrainProviderRef.current !== terrainProvider) {
+        const { heights: heightCache, providerChanged } =
+          terrainHeightsFor(terrainProvider);
+        if (providerChanged) {
           recordWindDiagnosticEvent("arrows.terrain-provider-change", {
             rebuildId,
             generation,
           });
-          terrainProviderRef.current = terrainProvider;
-          heightCacheRef.current.clear();
         }
 
         const isCurrentRebuild = () =>
@@ -198,13 +199,13 @@ export default function WindArrowOverlay({
 
         let samplingMisses = missingHeightRequests(
           samplingCoordinates,
-          heightCacheRef.current,
+          heightCache,
         );
         let cacheHits =
           samplingCoordinates.size - samplingMisses.length;
         const displayMisses = missingHeightRequests(
           displayCoordinates,
-          heightCacheRef.current,
+          heightCache,
         );
         recordWindDiagnosticEvent("arrows.height-cache", {
           rebuildId,
@@ -213,7 +214,7 @@ export default function WindArrowOverlay({
           cacheHits,
           cacheMisses: samplingMisses.length,
           displayCacheMisses: displayMisses.length,
-          cacheSize: heightCacheRef.current.size,
+          cacheSize: heightCache.size,
         });
 
         const publishCollection = (
@@ -224,7 +225,7 @@ export default function WindArrowOverlay({
         ): boolean => {
           const unresolvedDisplay = missingHeightRequests(
             displayCoordinates,
-            heightCacheRef.current,
+            heightCache,
           );
           if (unresolvedDisplay.length > 0) return false;
 
@@ -234,7 +235,7 @@ export default function WindArrowOverlay({
           );
           const collectionResult = buildPolylineCollection(
             arrows,
-            heightCacheRef.current,
+            heightCache,
             renderHeightAboveGround + renderSettings.visualLiftM,
             renderSettings.lineWidthPx,
             windData.width,
@@ -327,7 +328,7 @@ export default function WindArrowOverlay({
             previousCollectionId,
             primitiveCountBeforeSwap,
             primitiveCountAfterSwap: viewer.scene.primitives.length,
-            cacheSize: heightCacheRef.current.size,
+            cacheSize: heightCache.size,
           });
           updateWindDiagnosticContext({
             arrowCollection: {
@@ -382,7 +383,7 @@ export default function WindArrowOverlay({
           }
           samplingMisses = missingHeightRequests(
             samplingCoordinates,
-            heightCacheRef.current,
+            heightCache,
           );
           cacheHits = samplingCoordinates.size - samplingMisses.length;
           if (samplingMisses.length === 0) {
@@ -410,7 +411,7 @@ export default function WindArrowOverlay({
             terrainProvider,
             samplingMisses,
             (key, height) => {
-              heightCacheRef.current.set(key, height);
+              heightCache.set(key, height);
             },
             () => isCurrentRebuild(),
             (attempt) => {
@@ -465,12 +466,12 @@ export default function WindArrowOverlay({
 
         samplingMisses = missingHeightRequests(
           samplingCoordinates,
-          heightCacheRef.current,
+          heightCache,
         );
         cacheHits = samplingCoordinates.size - samplingMisses.length;
         const unresolvedDisplay = missingHeightRequests(
           displayCoordinates,
-          heightCacheRef.current,
+          heightCache,
         );
         if (!published && unresolvedDisplay.length > 0) {
           lastRequestedStepRef.current = -1;
@@ -600,8 +601,6 @@ export default function WindArrowOverlay({
       polylineCollectionRef.current = null;
       setLatestWindCollection(null);
       updateWindDiagnosticContext({ arrowCollection: null });
-      heightCacheRef.current.clear();
-      terrainProviderRef.current = null;
       if (terrainRetryTimerRef.current !== null) {
         window.clearTimeout(terrainRetryTimerRef.current);
         terrainRetryTimerRef.current = null;

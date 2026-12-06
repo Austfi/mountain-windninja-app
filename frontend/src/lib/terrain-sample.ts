@@ -8,6 +8,22 @@ const SINGLE_HEIGHT_ATTEMPTS = 4;
 const SINGLE_HEIGHT_RETRY_DELAY_MS = 200;
 
 let terrainSampleQueue: Promise<void> = Promise.resolve();
+let activeTerrainProvider: TerrainProvider | null = null;
+const terrainHeightCache = new Map<string, number>();
+
+export function terrainHeightsFor(terrainProvider: TerrainProvider): {
+  heights: Map<string, number>;
+  providerChanged: boolean;
+} {
+  const providerChanged =
+    activeTerrainProvider !== null &&
+    activeTerrainProvider !== terrainProvider;
+  if (activeTerrainProvider !== terrainProvider) {
+    terrainHeightCache.clear();
+    activeTerrainProvider = terrainProvider;
+  }
+  return { heights: terrainHeightCache, providerChanged };
+}
 
 export function enqueueTerrainSample<T>(
   sample: () => Promise<T>,
