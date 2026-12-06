@@ -34,6 +34,7 @@ import CesiumDetailMap from "@/components/CesiumDetailMap";
 import OutputViewer from "@/components/OutputViewer";
 import WindOverlay from "@/components/WindOverlay";
 import WindArrowOverlay from "@/components/WindArrowOverlay";
+import WindSpeedRaster from "@/components/WindSpeedRaster";
 import TimelineScrubber from "@/components/TimelineScrubber";
 import WindLegend from "@/components/WindLegend";
 import WindVisualizationTuningPanel, {
@@ -372,13 +373,20 @@ export default function ForecastDetailPage() {
                     }
                   />
                 ) : (
-                  <WindOverlay
-                    viewer={viewer}
-                    windData={windData ?? null}
-                    settings={visualizationSettings.particles}
-                    visible={windVisible}
-                    particleHeight={forecast.output_wind_height}
-                  />
+                  <>
+                    <WindSpeedRaster
+                      viewer={viewer}
+                      windData={windData ?? null}
+                      visible={windVisible}
+                    />
+                    <WindOverlay
+                      viewer={viewer}
+                      windData={windData ?? null}
+                      settings={visualizationSettings.particles}
+                      visible={windVisible}
+                      particleHeight={forecast.output_wind_height}
+                    />
+                  </>
                 )}
               </>
             </Profiler>
