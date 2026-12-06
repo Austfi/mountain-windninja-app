@@ -41,7 +41,7 @@ const DEFAULT_PARTICLE_SETTINGS = {
   trailLengthMax: 2,
   dropRate: 8,
   slowDrop: 8,
-  particleAmount: 8,
+  particleAmount: 16,
 };
 
 const particleVisualizationSettingsSchema = z
