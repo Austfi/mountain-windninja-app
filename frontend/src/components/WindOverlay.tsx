@@ -1,7 +1,12 @@
 import { useEffect, useRef } from "react";
-import { WindLayer, type WindData } from "cesium-wind-layer";
+import {
+  WindLayer,
+  type WindData,
+  type WindLayerOptions,
+} from "cesium-wind-layer";
 import type { Viewer as CesiumViewer } from "cesium";
 import type { WindFieldResponse } from "@/api/types";
+import type { ParticleVisualizationSettings } from "@/lib/wind-visualization-settings";
 import { sampleMostDetailedHeight } from "@/lib/terrain-sample";
 import {
   getWindDiagnosticObjectId,
@@ -22,6 +27,7 @@ const WIND_COLORS = [
 interface WindOverlayProps {
   viewer: CesiumViewer | null;
   windData: WindFieldResponse | null;
+  settings: ParticleVisualizationSettings;
   visible?: boolean;
   particleHeight?: number;
 }
@@ -38,10 +44,13 @@ interface WindLayerListenerHost {
 export default function WindOverlay({
   viewer,
   windData,
+  settings,
   visible = true,
   particleHeight = 10,
 }: WindOverlayProps) {
   const windLayerRef = useRef<WindLayer | null>(null);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const terrainHeightRef = useRef<number | null>(null);
   const terrainBoundsKeyRef = useRef<string | null>(null);
   const savedPercentageChangedRef = useRef<number | null>(null);
@@ -83,12 +92,16 @@ export default function WindOverlay({
     const viewerId = getWindDiagnosticObjectId(viewer, "viewer");
 
     const publishLayer = (terrainHeight: number) => {
-      const ellipsoidHeight = terrainHeight + particleHeight;
+      const currentSettings = settingsRef.current;
+      const ellipsoidHeight =
+        terrainHeight + particleHeight + currentSettings.visualLiftM;
+      const options = buildParticleLayerOptions(
+        currentSettings,
+        ellipsoidHeight,
+      );
       if (windLayerRef.current) {
         windLayerRef.current.updateWindData(data);
-        windLayerRef.current.updateOptions({
-          particleHeight: ellipsoidHeight,
-        });
+        windLayerRef.current.updateOptions(options);
         markWindSceneMutation("particles.layer-update", {
           viewerId,
           layerId: getWindDiagnosticObjectId(
@@ -115,19 +128,7 @@ export default function WindOverlay({
 
       savedPercentageChangedRef.current =
         viewer.camera.percentageChanged;
-      const windLayer = new WindLayer(viewer, data, {
-        particlesTextureSize: 64,
-        particleHeight: ellipsoidHeight,
-        lineWidth: { min: 2, max: 6 },
-        lineLength: { min: 40, max: 200 },
-        speedFactor: 1.0,
-        dropRate: 0.01,
-        dropRateBump: 0.005,
-        colors: WIND_COLORS,
-        flipY: false,
-        useViewerBounds: false,
-        dynamic: true,
-      });
+      const windLayer = new WindLayer(viewer, data, options);
       windLayer.show = visibleRef.current;
       windLayerRef.current = windLayer;
       markWindSceneMutation("particles.layer-create", {
@@ -211,7 +212,43 @@ export default function WindOverlay({
     }
   }, [visible]);
 
+  useEffect(() => {
+    const windLayer = windLayerRef.current;
+    const terrainHeight = terrainHeightRef.current;
+    if (!windLayer || terrainHeight === null) return;
+    const ellipsoidHeight =
+      terrainHeight + particleHeight + settings.visualLiftM;
+    windLayer.updateOptions(
+      buildParticleLayerOptions(settings, ellipsoidHeight),
+    );
+  }, [particleHeight, settings]);
+
   return null;
+}
+
+function buildParticleLayerOptions(
+  settings: ParticleVisualizationSettings,
+  ellipsoidHeight: number,
+): Partial<WindLayerOptions> {
+  return {
+    particlesTextureSize: settings.particlesTextureSize,
+    particleHeight: ellipsoidHeight,
+    lineWidth: {
+      min: settings.lineWidthMinPx,
+      max: settings.lineWidthMaxPx,
+    },
+    lineLength: {
+      min: settings.lineLengthMin,
+      max: settings.lineLengthMax,
+    },
+    speedFactor: settings.speedFactor,
+    dropRate: settings.dropRate,
+    dropRateBump: settings.dropRateBump,
+    colors: WIND_COLORS,
+    flipY: false,
+    useViewerBounds: false,
+    dynamic: true,
+  };
 }
 
 function buildWindData(response: WindFieldResponse): WindData {

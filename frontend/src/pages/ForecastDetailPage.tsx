@@ -375,6 +375,7 @@ export default function ForecastDetailPage() {
                   <WindOverlay
                     viewer={viewer}
                     windData={windData ?? null}
+                    settings={visualizationSettings.particles}
                     visible={windVisible}
                     particleHeight={forecast.output_wind_height}
                   />
@@ -446,6 +447,7 @@ export default function ForecastDetailPage() {
               </Button>
               {import.meta.env.DEV && (
                 <WindVisualizationTuningPanel
+                  mode={windVizMode}
                   settings={visualizationSettings}
                   onChange={handleVisualizationSettingsChange}
                   viewer={viewer}

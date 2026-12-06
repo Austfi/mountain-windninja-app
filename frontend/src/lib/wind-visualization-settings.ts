@@ -14,15 +14,54 @@ const arrowVisualizationSettingsSchema = z
   })
   .strict();
 
+const DEFAULT_PARTICLE_SETTINGS = {
+  visualLiftM: 0,
+  speedFactor: 1,
+  lineWidthMinPx: 2,
+  lineWidthMaxPx: 6,
+  lineLengthMin: 40,
+  lineLengthMax: 200,
+  dropRate: 0.01,
+  dropRateBump: 0.005,
+  particlesTextureSize: 64,
+};
+
+const particleVisualizationSettingsSchema = z
+  .object({
+    visualLiftM: z.number().min(0).max(1_000),
+    speedFactor: z.number().min(0.1).max(8),
+    lineWidthMinPx: z.number().min(0.5).max(20),
+    lineWidthMaxPx: z.number().min(0.5).max(20),
+    lineLengthMin: z.number().min(5).max(500),
+    lineLengthMax: z.number().min(5).max(500),
+    dropRate: z.number().min(0).max(0.1),
+    dropRateBump: z.number().min(0).max(0.1),
+    particlesTextureSize: z.number().int().min(16).max(128),
+  })
+  .strict();
+
 export const windVisualizationSettingsSchema = z
   .object({
     version: z.literal(1),
     arrows: arrowVisualizationSettingsSchema,
+    particles: particleVisualizationSettingsSchema.default(() => ({
+      ...DEFAULT_PARTICLE_SETTINGS,
+    })),
   })
-  .strict();
+  .strict()
+  .refine(
+    (settings) =>
+      settings.particles.lineWidthMinPx <=
+        settings.particles.lineWidthMaxPx &&
+      settings.particles.lineLengthMin <= settings.particles.lineLengthMax,
+    "Minimum trail size must not exceed its maximum",
+  );
 
 export type ArrowVisualizationSettings = z.infer<
   typeof arrowVisualizationSettingsSchema
+>;
+export type ParticleVisualizationSettings = z.infer<
+  typeof particleVisualizationSettingsSchema
 >;
 export type WindVisualizationSettings = z.infer<
   typeof windVisualizationSettingsSchema
@@ -47,6 +86,7 @@ export function createDefaultWindVisualizationSettings(): WindVisualizationSetti
   return {
     version: 1,
     arrows: { ...DEFAULT_ARROW_SETTINGS },
+    particles: { ...DEFAULT_PARTICLE_SETTINGS },
   };
 }
 

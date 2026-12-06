@@ -201,8 +201,8 @@ Full design in the plan file. Backend + frontend implemented:
 - `lib/wind-arrows.ts` — utility module with subsampling logic, color mapping, and arrow geometry math
 
 *Particle animation (secondary mode):*
-- `WindOverlay` — imperative cesium-wind-layer `WindLayer` lifecycle with two-effect pattern (create/destroy on viewer, updateWindData on timestep change)
-- Tuned particle parameters for visibility: slower animation speed, thicker/longer-lived particles
+- `WindOverlay` — imperative cesium-wind-layer `WindLayer` lifecycle. The layer is created with the viewer and updated when the timestep changes. Dev Tune settings apply through `updateOptions`, which rebuilds the particle texture when the texture size changes.
+- Dev Tune panel, in Particles mode, controls lift, speed, trail width, trail length, drop rate, slow-particle drop bump, and texture size. Defaults are lift 0 m, speed 1, width 2–6 px, length 40–200 px, drop rate 0.01, drop bump 0.005, and texture size 64.
 
 *Shared:*
 - `WindFieldResponse` type, `getWindField()` API function, `useWindField` hook with `staleTime: Infinity` (immutable per-timestep data)

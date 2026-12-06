@@ -38,6 +38,7 @@ import {
   serializeWindVisualizationSettings,
   windVisualizationSettingsSchema,
   type ArrowVisualizationSettings,
+  type ParticleVisualizationSettings,
   type WindVisualizationSettings,
 } from "@/lib/wind-visualization-settings";
 import {
@@ -49,6 +50,7 @@ import {
 import { sampleMostDetailedHeight } from "@/lib/terrain-sample";
 
 interface WindVisualizationTuningPanelProps {
+  mode: "arrows" | "particles";
   settings: WindVisualizationSettings;
   onChange: (
     settings: WindVisualizationSettings,
@@ -62,7 +64,7 @@ interface WindVisualizationTuningPanelProps {
 
 export interface WindSettingsInteraction {
   source: "slider" | "number" | "select" | "reset" | "json";
-  key?: keyof ArrowVisualizationSettings;
+  key?: keyof ArrowVisualizationSettings | keyof ParticleVisualizationSettings;
   value?: unknown;
 }
 
@@ -70,6 +72,8 @@ type NumericArrowSetting = Exclude<
   keyof ArrowVisualizationSettings,
   "densityMode"
 >;
+
+type NumericParticleSetting = keyof ParticleVisualizationSettings;
 
 const METERS_PER_DEGREE_LATITUDE = 111_320;
 const LOW_CLEARANCE_M = 400;
@@ -163,6 +167,7 @@ const CAMERA_PRESETS: CameraPreset[] = [
 ];
 
 export default function WindVisualizationTuningPanel({
+  mode,
   settings,
   onChange,
   viewer,
@@ -187,7 +192,7 @@ export default function WindVisualizationTuningPanel({
     key: NumericArrowSetting,
     value: number,
     source: "slider" | "number",
-  ) => {
+  ): boolean => {
     const candidate = {
       ...settings,
       arrows: {
@@ -196,9 +201,27 @@ export default function WindVisualizationTuningPanel({
       },
     };
     const result = windVisualizationSettingsSchema.safeParse(candidate);
-    if (result.success) {
-      onChange(result.data, { source, key, value });
-    }
+    if (!result.success) return false;
+    onChange(result.data, { source, key, value });
+    return true;
+  };
+
+  const updateParticleNumber = (
+    key: NumericParticleSetting,
+    value: number,
+    source: "slider" | "number",
+  ): boolean => {
+    const candidate = {
+      ...settings,
+      particles: {
+        ...settings.particles,
+        [key]: value,
+      },
+    };
+    const result = windVisualizationSettingsSchema.safeParse(candidate);
+    if (!result.success) return false;
+    onChange(result.data, { source, key, value });
+    return true;
   };
 
   const updateDensityMode = (
@@ -332,145 +355,24 @@ export default function WindVisualizationTuningPanel({
       >
         <div className="space-y-4">
           <div>
-            <h3 className="text-sm font-semibold">Arrow tuning</h3>
+            <h3 className="text-sm font-semibold">
+              {mode === "arrows" ? "Arrow tuning" : "Particle tuning"}
+            </h3>
             <p className="mt-1 text-xs text-muted-foreground">
               Changes apply immediately and persist in this browser.
             </p>
           </div>
 
-          <NumberControl
-            id="visual-lift"
-            label="Visual lift above wind height"
-            suffix="m"
-            help="Increase if arrows clip into terrain; reduce if they float too high."
-            value={settings.arrows.visualLiftM}
-            min={0}
-            max={1_000}
-            step={5}
-            onChange={(value, source) =>
-              updateNumber("visualLiftM", value, source)
-            }
-          />
-          <NumberControl
-            id="maximum-length"
-            label="Maximum arrow length"
-            suffix="m"
-            help="Reduce when arrows overlap; increase when direction is hard to read."
-            value={settings.arrows.maximumLengthM}
-            min={25}
-            max={2_000}
-            step={25}
-            onChange={(value, source) =>
-              updateNumber("maximumLengthM", value, source)
-            }
-          />
-          <NumberControl
-            id="line-width"
-            label="Shaft width"
-            suffix="px"
-            help="Increase for visibility; reduce when dense arrows merge together."
-            value={settings.arrows.lineWidthPx}
-            min={0.5}
-            max={10}
-            step={0.5}
-            onChange={(value, source) =>
-              updateNumber("lineWidthPx", value, source)
-            }
-          />
-          <NumberControl
-            id="arrowhead-angle"
-            label="Arrowhead angle"
-            suffix="°"
-            help="Increase for a wider head; reduce for a sharper head."
-            value={settings.arrows.arrowheadAngleDegrees}
-            min={5}
-            max={80}
-            step={1}
-            onChange={(value, source) =>
-              updateNumber("arrowheadAngleDegrees", value, source)
-            }
-          />
-          <NumberControl
-            id="arrowhead-fraction"
-            label="Arrowhead length"
-            suffix="of shaft"
-            help="Increase to emphasize direction; reduce to leave more visible shaft."
-            value={settings.arrows.arrowheadLengthFraction}
-            min={0.05}
-            max={0.9}
-            step={0.05}
-            onChange={(value, source) =>
-              updateNumber("arrowheadLengthFraction", value, source)
-            }
-          />
-          <NumberControl
-            id="minimum-speed"
-            label="Minimum displayed speed"
-            suffix="m/s"
-            help="Increase to hide calm vectors and reduce clutter."
-            value={settings.arrows.minimumSpeedMps}
-            min={0}
-            max={20}
-            step={0.1}
-            onChange={(value, source) =>
-              updateNumber("minimumSpeedMps", value, source)
-            }
-          />
-
-          <div className="space-y-1.5">
-            <Label>Density mode</Label>
-            <Select
-              value={settings.arrows.densityMode}
-              onValueChange={(value) =>
-                updateDensityMode(
-                  value as ArrowVisualizationSettings["densityMode"],
-                )
-              }
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="adaptive">Adaptive to camera</SelectItem>
-                <SelectItem value="fixed">Fixed grid step</SelectItem>
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-muted-foreground">
-              Adaptive changes density with zoom. Fixed keeps comparisons stable.
-            </p>
-          </div>
-
-          {settings.arrows.densityMode === "fixed" ? (
-            <NumberControl
-              id="fixed-grid-step"
-              label="Fixed grid step"
-              suffix="cells"
-              help="Higher values render fewer arrows."
-              value={settings.arrows.fixedGridStep}
-              min={2}
-              max={32}
-              step={1}
-              onChange={(value, source) =>
-                updateNumber("fixedGridStep", value, source)
-              }
+          {mode === "arrows" ? (
+            <ArrowTuningControls
+              settings={settings}
+              updateNumber={updateNumber}
+              updateDensityMode={updateDensityMode}
             />
           ) : (
-            <NumberControl
-              id="density-multiplier"
-              label="Adaptive spacing multiplier"
-              suffix="×"
-              help="Higher values reduce arrows at every zoom level."
-              value={settings.arrows.adaptiveDensityMultiplier}
-              min={1}
-              max={8}
-              step={1}
-              onChange={(value, source) =>
-                updateNumber(
-                  "adaptiveDensityMultiplier",
-                  value,
-                  source,
-                )
-              }
+            <ParticleTuningControls
+              settings={settings}
+              updateNumber={updateParticleNumber}
             />
           )}
 
@@ -481,12 +383,15 @@ export default function WindVisualizationTuningPanel({
               variant="outline"
               size="sm"
               className="gap-1.5"
-              onClick={() =>
+              onClick={() => {
+                const defaults = createDefaultWindVisualizationSettings();
                 onChange(
-                  createDefaultWindVisualizationSettings(),
+                  mode === "arrows"
+                    ? { ...settings, arrows: defaults.arrows }
+                    : { ...settings, particles: defaults.particles },
                   { source: "reset" },
-                )
-              }
+                );
+              }}
             >
               <RotateCcw className="h-3.5 w-3.5" />
               Reset
@@ -608,6 +513,295 @@ export default function WindVisualizationTuningPanel({
   );
 }
 
+interface ArrowTuningControlsProps {
+  settings: WindVisualizationSettings;
+  updateNumber: (
+    key: NumericArrowSetting,
+    value: number,
+    source: "slider" | "number",
+  ) => boolean;
+  updateDensityMode: (
+    densityMode: ArrowVisualizationSettings["densityMode"],
+  ) => void;
+}
+
+function ArrowTuningControls({
+  settings,
+  updateNumber,
+  updateDensityMode,
+}: ArrowTuningControlsProps) {
+  return (
+    <>
+      <NumberControl
+        id="visual-lift"
+        label="Visual lift above wind height"
+        suffix="m"
+        help="Increase if arrows clip into terrain; reduce if they float too high."
+        value={settings.arrows.visualLiftM}
+        min={0}
+        max={1_000}
+        step={5}
+        onChange={(value, source) =>
+          updateNumber("visualLiftM", value, source)
+        }
+      />
+      <NumberControl
+        id="maximum-length"
+        label="Maximum arrow length"
+        suffix="m"
+        help="Reduce when arrows overlap; increase when direction is hard to read."
+        value={settings.arrows.maximumLengthM}
+        min={25}
+        max={2_000}
+        step={25}
+        onChange={(value, source) =>
+          updateNumber("maximumLengthM", value, source)
+        }
+      />
+      <NumberControl
+        id="line-width"
+        label="Shaft width"
+        suffix="px"
+        help="Increase for visibility; reduce when dense arrows merge together."
+        value={settings.arrows.lineWidthPx}
+        min={0.5}
+        max={10}
+        step={0.5}
+        onChange={(value, source) =>
+          updateNumber("lineWidthPx", value, source)
+        }
+      />
+      <NumberControl
+        id="arrowhead-angle"
+        label="Arrowhead angle"
+        suffix="°"
+        help="Increase for a wider head; reduce for a sharper head."
+        value={settings.arrows.arrowheadAngleDegrees}
+        min={5}
+        max={80}
+        step={1}
+        onChange={(value, source) =>
+          updateNumber("arrowheadAngleDegrees", value, source)
+        }
+      />
+      <NumberControl
+        id="arrowhead-fraction"
+        label="Arrowhead length"
+        suffix="of shaft"
+        help="Increase to emphasize direction; reduce to leave more visible shaft."
+        value={settings.arrows.arrowheadLengthFraction}
+        min={0.05}
+        max={0.9}
+        step={0.05}
+        onChange={(value, source) =>
+          updateNumber("arrowheadLengthFraction", value, source)
+        }
+      />
+      <NumberControl
+        id="minimum-speed"
+        label="Minimum displayed speed"
+        suffix="m/s"
+        help="Increase to hide calm vectors and reduce clutter."
+        value={settings.arrows.minimumSpeedMps}
+        min={0}
+        max={20}
+        step={0.1}
+        onChange={(value, source) =>
+          updateNumber("minimumSpeedMps", value, source)
+        }
+      />
+
+      <div className="space-y-1.5">
+        <Label>Density mode</Label>
+        <Select
+          value={settings.arrows.densityMode}
+          onValueChange={(value) =>
+            updateDensityMode(
+              value as ArrowVisualizationSettings["densityMode"],
+            )
+          }
+        >
+          <SelectTrigger>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="adaptive">Adaptive to camera</SelectItem>
+            <SelectItem value="fixed">Fixed grid step</SelectItem>
+          </SelectContent>
+        </Select>
+        <p className="text-xs text-muted-foreground">
+          Adaptive changes density with zoom. Fixed keeps comparisons stable.
+        </p>
+      </div>
+
+      {settings.arrows.densityMode === "fixed" ? (
+        <NumberControl
+          id="fixed-grid-step"
+          label="Fixed grid step"
+          suffix="cells"
+          help="Higher values render fewer arrows."
+          value={settings.arrows.fixedGridStep}
+          min={2}
+          max={32}
+          step={1}
+          onChange={(value, source) =>
+            updateNumber("fixedGridStep", value, source)
+          }
+        />
+      ) : (
+        <NumberControl
+          id="density-multiplier"
+          label="Adaptive spacing multiplier"
+          suffix="×"
+          help="Higher values reduce arrows at every zoom level."
+          value={settings.arrows.adaptiveDensityMultiplier}
+          min={1}
+          max={8}
+          step={1}
+          onChange={(value, source) =>
+            updateNumber("adaptiveDensityMultiplier", value, source)
+          }
+        />
+      )}
+    </>
+  );
+}
+
+interface ParticleTuningControlsProps {
+  settings: WindVisualizationSettings;
+  updateNumber: (
+    key: NumericParticleSetting,
+    value: number,
+    source: "slider" | "number",
+  ) => boolean;
+}
+
+function ParticleTuningControls({
+  settings,
+  updateNumber,
+}: ParticleTuningControlsProps) {
+  const particles = settings.particles;
+  return (
+    <>
+      <NumberControl
+        id="particle-visual-lift"
+        label="Visual lift above wind height"
+        suffix="m"
+        help="Increase if particles clip into terrain; reduce if they float too high."
+        value={particles.visualLiftM}
+        min={0}
+        max={1_000}
+        step={5}
+        onChange={(value, source) =>
+          updateNumber("visualLiftM", value, source)
+        }
+      />
+      <NumberControl
+        id="particle-speed"
+        label="Animation speed"
+        suffix="×"
+        help="Increase to move particles faster; reduce to make direction easier to follow."
+        value={particles.speedFactor}
+        min={0.1}
+        max={8}
+        step={0.1}
+        onChange={(value, source) =>
+          updateNumber("speedFactor", value, source)
+        }
+      />
+      <NumberControl
+        id="particle-width-min"
+        label="Minimum trail width"
+        suffix="px"
+        help="Width used for the calmest wind. Keep this at or below the maximum width."
+        value={particles.lineWidthMinPx}
+        min={0.5}
+        max={20}
+        step={0.5}
+        onChange={(value, source) =>
+          updateNumber("lineWidthMinPx", value, source)
+        }
+      />
+      <NumberControl
+        id="particle-width-max"
+        label="Maximum trail width"
+        suffix="px"
+        help="Width used for the strongest wind. Keep this at or above the minimum width."
+        value={particles.lineWidthMaxPx}
+        min={0.5}
+        max={20}
+        step={0.5}
+        onChange={(value, source) =>
+          updateNumber("lineWidthMaxPx", value, source)
+        }
+      />
+      <NumberControl
+        id="particle-length-min"
+        label="Minimum trail length"
+        suffix="px"
+        help="Length used for the calmest wind. Keep this at or below the maximum length."
+        value={particles.lineLengthMin}
+        min={5}
+        max={500}
+        step={5}
+        onChange={(value, source) =>
+          updateNumber("lineLengthMin", value, source)
+        }
+      />
+      <NumberControl
+        id="particle-length-max"
+        label="Maximum trail length"
+        suffix="px"
+        help="Length used for the strongest wind. Keep this at or above the minimum length."
+        value={particles.lineLengthMax}
+        min={5}
+        max={500}
+        step={5}
+        onChange={(value, source) =>
+          updateNumber("lineLengthMax", value, source)
+        }
+      />
+      <NumberControl
+        id="particle-drop-rate"
+        label="Drop rate"
+        suffix="rate"
+        help="Increase to shorten trails; reduce to keep particles alive longer."
+        value={particles.dropRate}
+        min={0}
+        max={0.1}
+        step={0.001}
+        onChange={(value, source) => updateNumber("dropRate", value, source)}
+      />
+      <NumberControl
+        id="particle-drop-bump"
+        label="Slow-particle drop bump"
+        suffix="rate"
+        help="Increase to recycle slow particles sooner."
+        value={particles.dropRateBump}
+        min={0}
+        max={0.1}
+        step={0.001}
+        onChange={(value, source) =>
+          updateNumber("dropRateBump", value, source)
+        }
+      />
+      <NumberControl
+        id="particle-count"
+        label="Particle texture size"
+        suffix="size"
+        help="Particle count is this value squared. Higher values draw more particles."
+        value={particles.particlesTextureSize}
+        min={16}
+        max={128}
+        step={8}
+        onChange={(value, source) =>
+          updateNumber("particlesTextureSize", value, source)
+        }
+      />
+    </>
+  );
+}
+
 interface NumberControlProps {
   id: string;
   label: string;
@@ -620,7 +814,7 @@ interface NumberControlProps {
   onChange: (
     value: number,
     source: "slider" | "number",
-  ) => void;
+  ) => boolean | void;
 }
 
 function NumberControl({
@@ -647,7 +841,16 @@ function NumberControl({
       nextValue >= min &&
       nextValue <= max
     ) {
-      onChange(nextValue, "number");
+      const accepted = onChange(nextValue, "number");
+      if (accepted === false) {
+        recordWindDiagnosticEvent("ui.numeric-setting-rejected", {
+          id,
+          draft,
+          min,
+          max,
+        });
+        setDraft(String(value));
+      }
     } else {
       recordWindDiagnosticEvent("ui.numeric-setting-rejected", {
         id,
