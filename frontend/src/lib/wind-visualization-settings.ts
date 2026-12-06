@@ -9,7 +9,7 @@ const arrowVisualizationSettingsSchema = z
     arrowheadLengthFraction: z.number().min(0.05).max(0.9),
     minimumSpeedMps: z.number().min(0).max(20),
     densityMode: z.enum(["adaptive", "fixed"]),
-    fixedGridStep: z.number().int().min(1).max(32),
+    fixedGridStep: z.number().int().min(2).max(32),
     adaptiveDensityMultiplier: z.number().int().min(1).max(8),
   })
   .strict();

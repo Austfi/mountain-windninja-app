@@ -184,11 +184,11 @@ export default function WindArrowOverlay({
           "arrows.coordinate-deduplication",
           { rebuildId, generation },
         );
-        const displayCoordinates = collectUniqueCoordinates(arrows);
+        const displayCoordinates = collectAnchorCoordinates(arrows);
         const samplingCoordinates =
           samplingArrows === arrows
             ? displayCoordinates
-            : collectUniqueCoordinates(samplingArrows);
+            : collectAnchorCoordinates(samplingArrows);
         finishWindDiagnosticPhase(deduplicationPhase, {
           rebuildId,
           generation,
@@ -777,19 +777,18 @@ async function sampleTerrainHeights(
   };
 }
 
-function collectUniqueCoordinates(
+function collectAnchorCoordinates(
   arrows: ArrowData[],
 ): Map<string, GeographicCoordinate> {
   const coordinates = new Map<string, GeographicCoordinate>();
 
   for (const arrow of arrows) {
-    for (const coordinate of [...arrow.shaft, ...arrow.arrowhead]) {
-      if (
-        Number.isFinite(coordinate.longitude) &&
-        Number.isFinite(coordinate.latitude)
-      ) {
-        coordinates.set(coordinateKey(coordinate), coordinate);
-      }
+    const anchor = arrow.shaft[0];
+    if (
+      Number.isFinite(anchor.longitude) &&
+      Number.isFinite(anchor.latitude)
+    ) {
+      coordinates.set(coordinateKey(anchor), anchor);
     }
   }
 
@@ -821,17 +820,13 @@ function buildPolylineCollection(
   const skippedOccupancy = createOccupancyGrid();
 
   for (const arrow of arrows) {
-    const shaft = coordinatesToCartesian(
-      arrow.shaft,
-      heightCache,
-      heightOffsetM,
-    );
-    const arrowhead = coordinatesToCartesian(
-      arrow.arrowhead,
-      heightCache,
-      heightOffsetM,
-    );
-    if (!shaft || !arrowhead) {
+    const anchor = arrow.shaft[0];
+    const terrainHeight = heightCache.get(coordinateKey(anchor));
+    if (
+      terrainHeight === undefined ||
+      !Number.isFinite(terrainHeight) ||
+      !Number.isFinite(heightOffsetM)
+    ) {
       skippedArrows += 1;
       incrementArrowOccupancy(
         skippedOccupancy,
@@ -841,6 +836,16 @@ function buildPolylineCollection(
       );
       continue;
     }
+    const shaft = coordinatesToCartesian(
+      arrow.shaft,
+      terrainHeight,
+      heightOffsetM,
+    );
+    const arrowhead = coordinatesToCartesian(
+      arrow.arrowhead,
+      terrainHeight,
+      heightOffsetM,
+    );
 
     collection.add({
       positions: shaft,
@@ -896,30 +901,17 @@ function incrementArrowOccupancy(
 
 function coordinatesToCartesian(
   coordinates: GeographicCoordinate[],
-  heightCache: Map<string, number>,
+  terrainHeight: number,
   heightOffsetM: number,
-): Cartesian3[] | null {
-  const positions: Cartesian3[] = [];
-
-  for (const coordinate of coordinates) {
-    const terrainHeight = heightCache.get(coordinateKey(coordinate));
-    if (
-      terrainHeight === undefined ||
-      !Number.isFinite(terrainHeight) ||
-      !Number.isFinite(heightOffsetM)
-    ) {
-      return null;
-    }
-    positions.push(
-      Cartesian3.fromDegrees(
-        coordinate.longitude,
-        coordinate.latitude,
-        terrainHeight + heightOffsetM,
-      ),
-    );
-  }
-
-  return positions;
+): Cartesian3[] {
+  const altitude = terrainHeight + heightOffsetM;
+  return coordinates.map((coordinate) =>
+    Cartesian3.fromDegrees(
+      coordinate.longitude,
+      coordinate.latitude,
+      altitude,
+    ),
+  );
 }
 
 function coordinateKey(coordinate: GeographicCoordinate): string {

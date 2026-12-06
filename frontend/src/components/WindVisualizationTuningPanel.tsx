@@ -447,7 +447,7 @@ export default function WindVisualizationTuningPanel({
               suffix="cells"
               help="Higher values render fewer arrows."
               value={settings.arrows.fixedGridStep}
-              min={1}
+              min={2}
               max={32}
               step={1}
               onChange={(value, source) =>

@@ -79,7 +79,8 @@ export function computeSubsampleStep(
     baseStep = 2;
   }
 
-  return Math.min(32, baseStep * settings.adaptiveDensityMultiplier);
+  const spacing = settings.adaptiveDensityMultiplier / 4;
+  return Math.min(32, Math.max(2, Math.round(baseStep * spacing)));
 }
 
 export function buildArrowsFromWindField(
