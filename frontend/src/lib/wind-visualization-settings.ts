@@ -24,7 +24,7 @@ const particleControlSchema = z
   .max(PARTICLE_CONTROL_MAX);
 
 const PARTICLE_CONTROL_SCALE = {
-  speed: 1 / 128,
+  speed: 1 / 1024,
   trailWidth: 0.05,
   trailLength: 0.5,
   dropRate: 0.01 / 8,
@@ -34,7 +34,7 @@ const PARTICLE_CONTROL_SCALE = {
 
 const DEFAULT_PARTICLE_SETTINGS = {
   visualLiftM: 0,
-  speed: 2,
+  speed: 16,
   trailWidthMin: 4,
   trailWidthMax: 10,
   trailLengthMin: 2,
