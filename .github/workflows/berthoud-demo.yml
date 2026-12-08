@@ -99,7 +99,66 @@ jobs:
             done
           fi
           sha256sum "$out"/*_vel.asc "$out"/*_ang.asc
+          export FORECAST_ID="$id"
+          export SOLVER_DIGEST=$(docker image inspect --format '{{index .RepoDigests 0}}' "$SOLVER_IMAGE")
+          python - <<'PY'
+          import hashlib, json, os
+          from datetime import datetime
+          from pathlib import Path
+
+          fid = os.environ["FORECAST_ID"]
+          root = Path("backend/data")
+          output = root / "output" / fid
+          weather = root / "weather" / fid
+          solver = json.loads((output / "metadata.json").read_text())
+          forcing = json.loads((weather / "metadata.json").read_text())
+          fields = []
+          def checksum(path):
+              return hashlib.sha256(path.read_bytes()).hexdigest()
+
+          for step, source in zip(solver["timesteps"], forcing["timesteps"], strict=True):
+              valid = datetime.fromisoformat(source["valid_time"])
+              stamp = valid.strftime("%Y%m%d_%H%M")
+              cfg_path = output / f"windninja_{stamp}.cfg"
+              cfg = dict((key.strip(), value.strip()) for key, sep, value in
+                         (line.partition("=") for line in cfg_path.read_text().splitlines()) if sep)
+              assert valid == datetime.fromisoformat(step["valid_time"])
+              assert [int(cfg[name]) for name in ("year","month","day","hour","minute")] == [
+                  valid.year, valid.month, valid.day, valid.hour, valid.minute]
+              for key, parameter in [("speed_grid","input_speed_grid"),("direction_grid","input_dir_grid")]:
+                  assert Path(cfg[parameter]).name == step[key] == source[key]
+                  assert (weather / source[key]).is_file()
+              field = {"valid_time": source["valid_time"], "speed_forcing_sha256":checksum(weather/source["speed_grid"]),
+                       "direction_forcing_sha256":checksum(weather/source["direction_grid"])}
+              hourly = root / "demo-export" / fid / stamp
+              if hourly.exists():
+                  computed = list(hourly.glob("*_vel.asc"))
+                  assert len(computed) == 1
+                  direction = computed[0].with_name(computed[0].name.removesuffix("_vel.asc") + "_ang.asc")
+                  for kind, raster in [("vel", computed[0]), ("ang", direction)]:
+                      packaged = output / f"berthoud_{stamp}_{kind}.asc"
+                      assert checksum(raster) == checksum(packaged)
+                      field[kind + "_sha256"] = checksum(packaged)
+              fields.append(field)
+          assert len(fields) == 3
+          details = {"image":os.environ["SOLVER_DIGEST"], "workflow_run":os.environ["GITHUB_RUN_ID"],
+                     "hourly_output_directories": (root/"demo-export"/fid).is_dir(), "timesteps":fields}
+          Path(os.environ["RUNNER_TEMP"],"solver-run.json").write_text(json.dumps(details))
+          PY
           python scripts/export_berthoud_demo.py "$id"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          exported = Path("frontend/demo/berthoud-pass")
+          proof = exported / "files/provenance.json"
+          metadata = json.loads(proof.read_text())
+          metadata["execution"] = json.loads(Path(os.environ["RUNNER_TEMP"],"solver-run.json").read_text())
+          proof.write_text(json.dumps(metadata, separators=(",",":")) + "\n")
+          index = exported / "output.json"
+          listing = json.loads(index.read_text())
+          next(f for f in listing["files"] if f["filename"] == proof.name)["size_bytes"] = proof.stat().st_size
+          index.write_text(json.dumps(listing, separators=(",",":")) + "\n")
+          PY
       - name: Save the forecast for review
         uses: actions/upload-artifact@v4
         with:
