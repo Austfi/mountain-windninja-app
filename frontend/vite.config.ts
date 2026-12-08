@@ -1,10 +1,10 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { cesiumEngine } from "vite-plugin-cesium-engine";
 import type { IncomingMessage } from "node:http";
 import path, { resolve } from "path";
-import { realpathSync } from "fs";
+import { existsSync, realpathSync } from "fs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import {
   windVisualizationSettingsSchema,
@@ -23,7 +23,24 @@ const SNAPSHOT_DIRECTORY = resolve(
 const LAST_ORDINAL_FILE = resolve(SNAPSHOT_DIRECTORY, ".last-ordinal");
 const MAX_SNAPSHOT_BYTES = 64 * 1024;
 
-export default defineConfig({
+export default defineConfig(({ mode }) => {
+  if (mode === "demo") {
+    const token = loadEnv(mode, __dirname).VITE_CESIUM_ION_TOKEN;
+    if (!token || token === "paste-your-token-here" || token === "your-cesium-ion-token") {
+      throw new Error("Set a domain-restricted VITE_CESIUM_ION_TOKEN for the demo build");
+    }
+    const demoFiles = ["forecast.json", "output.json", "files/provenance.json",
+      "wind-0.json", "wind-1.json", "wind-2.json"];
+    for (const filename of demoFiles) {
+      if (!existsSync(resolve(__dirname, "demo/berthoud-pass", filename))) {
+        throw new Error(`Missing demo file ${filename}. Run scripts/export_berthoud_demo.py first.`);
+      }
+    }
+  }
+  return config;
+});
+
+const config = {
   plugins: [
     react(),
     tailwindcss(),
@@ -41,11 +58,11 @@ export default defineConfig({
     proxy: {
       "/api": {
         target: "http://localhost:8000",
-        rewrite: (path) => path.replace(/^\/api/, ""),
+        rewrite: (path: string) => path.replace(/^\/api/, ""),
       },
     },
   },
-});
+};
 
 function windSettingsSnapshotPlugin(): Plugin {
   let captureQueue = Promise.resolve();
