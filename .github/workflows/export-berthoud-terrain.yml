@@ -1,0 +1,33 @@
+name: Build Berthoud Pass terrain
+on:
+  push:
+    branches: [ci/berthoud-usgs-relief]
+permissions:
+  contents: write
+jobs:
+  terrain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: generator
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: data/berthoud-usgs-relief
+          path: data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'numpy>=1.26,<3' 'rasterio>=1.4,<2' 'pillow>=10,<13' 'scipy>=1.13,<2' 'requests>=2.32,<3'
+      - run: python generator/ci/build_berthoud_terrain.py data/frontend/demo/berthoud-pass
+      - name: Commit the checked terrain to the data branch
+        working-directory: data
+        run: |
+          path=frontend/demo/berthoud-pass/terrain
+          sha256sum "$path/height.i16" "$path/metadata.json" "$path/relief.jpg"
+          git add -- "$path/height.i16" "$path/metadata.json" "$path/relief.jpg"
+          git diff --cached --check
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Add sampled USGS elevations and shaded relief for the Berthoud Pass demo'
+          git push origin HEAD:data/berthoud-usgs-relief
