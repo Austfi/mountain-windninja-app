@@ -1,0 +1,79 @@
+name: Prepare Berthoud Pass demo
+on:
+  push:
+    branches: [ci/berthoud-demo-run]
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build
+      - run: npm run lint
+
+  forecast:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      SOLVER_IMAGE: ghcr.io/austfi/mountain-windninja:3.12.2-herbie.3
+      PIP_NO_CACHE_DIR: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend and start PostgreSQL
+        run: |
+          docker compose up -d --wait db
+          python -m pip install -r backend/requirements.txt pyproj
+          docker pull "$SOLVER_IMAGE"
+          docker image inspect --format '{{index .RepoDigests 0}}' "$SOLVER_IMAGE"
+      - name: Run and export three forecast hours
+        run: |
+          (
+            cd backend
+            alembic upgrade head
+            exec python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+          ) > "$RUNNER_TEMP/api.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; tail -n 50 "$RUNNER_TEMP/api.log"' EXIT
+          api=http://127.0.0.1:8000
+          curl --silent --show-error --fail --retry 20 --retry-connrefused --retry-delay 2 "$api/health" | jq -e '.status == "ok"'
+          start=$(date -u -d '+1 hour' +%Y-%m-%dT%H:00:00Z)
+          body=$(jq -nc --arg start "$start" '{latitude:39.798,longitude:-105.777,size_km:6,forecast_start:$start,duration_hours:3,weather_model:"hrrr",solver_type:"mass_conservation",output_wind_height:10}')
+          id=$(curl --silent --show-error --fail-with-body -H 'Content-Type: application/json' --data "$body" "$api/forecasts/" | jq -er '.id')
+          previous=''
+          while true; do
+            record=$(curl --silent --show-error --fail "$api/forecasts/$id")
+            status=$(jq -er '.status' <<< "$record")
+            if [[ "$status" != "$previous" ]]; then echo "Forecast $id: $status"; fi
+            previous=$status
+            case "$status" in
+              completed) break ;;
+              queued|fetching_terrain|fetching_weather|running_solver) sleep 15 ;;
+              *) jq -r '.error_message // .status' <<< "$record"; exit 1 ;;
+            esac
+          done
+          python scripts/export_berthoud_demo.py "$id"
+      - name: Save the forecast for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: berthoud-pass-forecast
+          path: frontend/demo/berthoud-pass/
+          if-no-files-found: error
+          retention-days: 7
