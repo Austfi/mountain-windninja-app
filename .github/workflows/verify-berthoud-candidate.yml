@@ -1,0 +1,80 @@
+name: Test the tokenless Berthoud demo
+on:
+  push:
+    branches: [ci/berthoud-candidate-browser]
+    paths: ['ci/berthoud-candidate.sha']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: candidate
+        name: Resolve the pinned source
+        shell: bash
+        run: |
+          read -r candidate < ci/berthoud-candidate.sha
+          [[ "$candidate" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$candidate" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          ref: ${{ steps.candidate.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: candidate/frontend/package-lock.json
+      - name: Build the pinned demo without a Cesium ion token
+        working-directory: candidate/frontend
+        run: |
+          npm ci --no-audit --no-fund
+          VITE_CESIUM_ION_TOKEN='' npm run build:demo
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.56.0 pillow
+      - run: python -m playwright install --with-deps chromium
+      - run: python ci/verify_candidate.py candidate/frontend/dist-demo
+      - name: Show the accepted map thumbnail
+        if: success()
+        run: |
+          python - <<'PYTHON'
+          import base64, io
+          from PIL import Image
+          from pathlib import Path
+          panels = []
+          for filename in ("desktop-arrows.png", "mobile-particles.png"):
+              with Image.open(Path("results") / filename) as source:
+                  panel = source.convert("RGB")
+                  panel.thumbnail((410, 275))
+                  panels.append(panel)
+          sheet = Image.new("RGB", (sum(p.width for p in panels), max(p.height for p in panels)))
+          left = 0
+          for panel in panels:
+              sheet.paste(panel, (left, 0))
+              left += panel.width
+          sheet.thumbnail((680, 320))
+          for quality in (72, 55, 38):
+              data = io.BytesIO()
+              sheet.save(data, "JPEG", quality=quality)
+              if data.tell() <= 45_000:
+                  break
+          assert data.tell() <= 45_000
+          image = data.getvalue()
+          Path("results/accepted-viewers.jpg").write_bytes(image)
+          encoded = base64.b64encode(image).decode("ascii")
+          for i in range(0, len(encoded), 1000):
+              print(f"VIEWER_JPEG_{i:05d} {encoded[i:i+1000]}")
+          PYTHON
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: berthoud-browser-${{ steps.candidate.outputs.sha }}
+          path: results/
+          retention-days: 14
