@@ -397,7 +397,7 @@ export default function ForecastDetailPage() {
               </>
             </Profiler>
 
-            <div className="absolute bottom-3 left-3 z-10">
+            <div className="p-2 md:absolute md:bottom-3 md:left-3 md:z-10 md:p-0">
               {windData && (
                 <TimelineScrubber
                   timestepCount={windData.timestep_count}
@@ -410,7 +410,7 @@ export default function ForecastDetailPage() {
               )}
             </div>
 
-            <div className="absolute bottom-3 right-3 z-10 flex flex-col items-end gap-2">
+            <div className="flex flex-wrap items-center gap-2 p-2 md:absolute md:bottom-3 md:right-3 md:z-10 md:flex-col md:items-end md:p-0">
               {windData && (
                 <WindLegend
                   speedMinMps={windData.speed_min}

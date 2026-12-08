@@ -69,7 +69,8 @@ def export(forecast_id, data_dir, destination):
             raise ValueError(f"Unexpected wind field at timestep {index}")
         write_json(destination / f"wind-{index}.json", field)
 
-    grids = sorted(source.glob("*_vel.asc"))
+    grids = sorted(p for p in source.glob("*_vel.asc")
+                   if not p.name.lower().startswith("pastcast-"))
     if len(grids) != 3:
         raise ValueError("Expected three solved velocity grids")
     for speed in grids:
