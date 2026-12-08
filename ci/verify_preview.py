@@ -1,6 +1,6 @@
 import collections, hashlib, io, json, re, sys, time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 
@@ -47,6 +47,15 @@ def check(browser, label, width, height):
             else: kind="other"
             outcome='ok' if 200<=res.status<300 else str(res.status)
             stats[kind+"_"+outcome]+=1
+            if kind=="ion_terrain_endpoint":
+                params=parse_qs(url.query)
+                candidates=params.get("access_token",[]) + params.get("token",[])
+                auth=res.request.all_headers().get("authorization","")
+                if auth.lower().startswith("bearer "): candidates.append(auth[7:])
+                expected="10b39fbd7b43e0460e70cc48ec88315142c40d63c98b3f2e25d6310e983a61f5"
+                if candidates:
+                    matched=any(hashlib.sha256(v.encode()).hexdigest()==expected for v in candidates)
+                    stats["configured_token_match_"+str(matched).lower()]+=1
             if host=="api.cesium.com" and res.status in (401,403):
                 try:
                     raw=res.text().lower()
