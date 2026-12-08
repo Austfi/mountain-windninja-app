@@ -47,9 +47,21 @@ def check(browser, label, width, height):
             else: kind="other"
             outcome='ok' if 200<=res.status<300 else str(res.status)
             stats[kind+"_"+outcome]+=1
+            if host=="api.cesium.com" and res.status in (401,403):
+                try:
+                    raw=res.text().lower()
+                    for word in ("invalid_token","invalid token","token does not allow","origin","referrer","referer","not authorized","not allowed","permission","scope","expired"):
+                        if word in raw: stats["cesium_error_"+word.replace(" ","_")]+=1
+                except Exception:
+                    pass
     page.on("response",observed)
     page.on("requestfailed",lambda req: errors.update(["failed_request_"+str(urlsplit(req.url).hostname)]))
-    page.on("pageerror",lambda err: errors.update(["page_error"]))
+    def onerror(err):
+        errors["page_error"]+=1
+        raw=str(err).lower()
+        for word in ("webgl","shader","network","resium","undefined","context","401","token","failed to fetch","requesterror","worker","image","construct"):
+            if word in raw: errors["class_"+word.replace(" ","_")]+=1
+    page.on("pageerror",onerror)
     report={"device":label,"hours_utc":[]}
     try:
         page.goto(BASE+"/", wait_until="domcontentloaded", timeout=45000)
@@ -60,6 +72,48 @@ def check(browser, label, width, height):
         report["refresh"]=True
         show=page.get_by_role("button",name="Arrows",exact=True)
         show.wait_for()
+        # Check static data independently of WebGL and React.
+        index=page.request.get(BASE+'/demo/berthoud-pass/output.json').json()
+        proof=page.request.get(BASE+'/demo/berthoud-pass/files/provenance.json').json()
+        expected_hashes={f[k] for f in proof["execution"]["timesteps"] for k in ("vel_sha256","ang_sha256")}
+        static_fields=[]
+        for i in range(3):
+            res=page.request.get(BASE+f"/demo/berthoud-pass/wind-{i}.json")
+            data=res.json()
+            if res.ok and data["timestep_index"]==i and len(data["u"])==len(data["v"])==data["width"]*data["height"]:
+                static_fields.append(data["valid_time"])
+        static_files=[]
+        for item in index["files"]:
+            res=page.request.get(BASE+"/demo/berthoud-pass/files/"+item["filename"])
+            blob=res.body()
+            if res.ok and len(blob)==item["size_bytes"]:
+                static_files.append((item["filename"],hashlib.sha256(blob).hexdigest()))
+        report["static_valid_times"]=static_fields
+        report["static_files_verified"]=len(static_files)==7 and {h for n,h in static_files if n.endswith(".asc")}==expected_hashes
+        try:
+            for i,hour in enumerate(("04:00","05:00","06:00")):
+                if i: page.get_by_role("button",name="Next timestep").click()
+                page.get_by_text(re.compile(hour+r"\s+UTC")).first.wait_for()
+                report["hours_utc"].append(hour)
+        except Exception:
+            report["timeline_failed"]=True
+        try:
+            links=page.locator('a[download]')
+            report["download_count"]=links.count()
+            checks=[]
+            for link in links.all():
+                with page.expect_download(timeout=20000) as event: link.click()
+                dl=event.value
+                if dl.failure(): raise ValueError("Download failed")
+                saved=Path(dl.path())
+                checks.append((dl.suggested_filename,saved.stat().st_size,hashlib.sha256(saved.read_bytes()).hexdigest()))
+                if dl.suggested_filename=='provenance.json': proof=json.loads(saved.read_text())
+            index=page.request.get(BASE+'/demo/berthoud-pass/output.json').json()
+            sizes={e['filename']:e['size_bytes'] for e in index['files']}
+            raster_hashes={f['vel_sha256'] for f in proof['execution']['timesteps']} | {f['ang_sha256'] for f in proof['execution']['timesteps']}
+            report["downloads_verified"]=len(checks)==len(sizes)==7 and all(sizes.get(name)==size for name,size,digest in checks) and {d for n,s,d in checks if n.endswith('.asc')}==raster_hashes
+        except Exception:
+            report["browser_downloads_failed"]=True
         canvas=page.locator(".cesium-widget canvas").first
         canvas.wait_for(timeout=40000)
         for _ in range(25):
@@ -68,10 +122,6 @@ def check(browser, label, width, height):
         report["canvas"]=camera_report(canvas)
         report["renderer_errors"]=page.locator(".cesium-widget-errorPanel:visible").count()
         report["webgl2"]=canvas.evaluate("(canvas) => Boolean(canvas.getContext('webgl2'))")
-        for i,hour in enumerate(("04:00","05:00","06:00")):
-            if i: page.get_by_role("button",name="Next timestep").click()
-            page.get_by_text(re.compile(hour+r"\s+UTC")).first.wait_for()
-            report["hours_utc"].append(hour)
         show.click()
         canvas.scroll_into_view_if_needed()
         page.wait_for_timeout(1800)
@@ -92,20 +142,6 @@ def check(browser, label, width, height):
             return sum(max(p)>12 for p in ImageChops.difference(a,b).getdata())
         report["changed_pixels_hide_arrows"]=changed(before,hidden)
         report["changed_pixels_show_particles"]=changed(hidden,particles)
-        links=page.locator('a[download]')
-        report["download_count"]=links.count()
-        checks=[]
-        for link in links.all():
-            with page.expect_download(timeout=20000) as event: link.click()
-            dl=event.value
-            if dl.failure(): raise ValueError("Download failed")
-            saved=Path(dl.path())
-            checks.append((dl.suggested_filename,saved.stat().st_size,hashlib.sha256(saved.read_bytes()).hexdigest()))
-            if dl.suggested_filename=='provenance.json': proof=json.loads(saved.read_text())
-        index=page.request.get(BASE+'/demo/berthoud-pass/output.json').json()
-        sizes={e['filename']:e['size_bytes'] for e in index['files']}
-        raster_hashes={f['vel_sha256'] for f in proof['execution']['timesteps']} | {f['ang_sha256'] for f in proof['execution']['timesteps']}
-        report["downloads_verified"]=len(checks)==len(sizes)==7 and all(sizes.get(name)==size for name,size,digest in checks) and {d for n,s,d in checks if n.endswith('.asc')}==raster_hashes
         report["horizontal_overflow"]=page.evaluate("document.documentElement.scrollWidth > innerWidth+1")
     except Exception as exc:
         # Error messages can include signed network URLs. Record the type and source line only.
