@@ -1,0 +1,106 @@
+name: Verify and promote Berthoud Pass forecast
+on:
+  push:
+    branches: [ci/promote-berthoud-47977324974]
+    paths: [.github/workflows/promote-berthoud.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  promote:
+    if: github.repository == 'Austfi/mountain-windninja-app'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dd969270b36bf3c541b1b03ce5e05a9a8045e77d
+      - name: Download the approved artifact and check its digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47977324974/artifacts" > "$RUNNER_TEMP/artifacts.json"
+          jq -e '.artifacts[] | select(.id == 16131700043 and .workflow_run.id == 47977324974 and .name == "berthoud-pass-forecast" and .expired == false and .digest == "sha256:05d3728dd3c0cb0afc5e972cde07b17d4eab6c17305345bb81b7edfc59dad731")' "$RUNNER_TEMP/artifacts.json" > /dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16131700043/zip" > "$RUNNER_TEMP/demo.zip"
+          cd "$RUNNER_TEMP"
+          echo '05d3728dd3c0cb0afc5e972cde07b17d4eab6c17305345bb81b7edfc59dad731  demo.zip' | sha256sum --check
+      - name: Validate and unpack the three-hour forecast
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import math
+          import os
+          import re
+          import stat
+          from datetime import datetime, timedelta
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          target = Path("frontend/demo/berthoud-pass")
+          assert not target.exists(), "Expected new dataset"
+          with ZipFile(Path(os.environ["RUNNER_TEMP"]) / "demo.zip") as archive:
+              files = {}
+              for entry in archive.infolist():
+                  if entry.is_dir():
+                      assert entry.filename == "files/"
+                      continue
+                  name = entry.filename
+                  assert re.fullmatch(r"(?:forecast|output|wind-[012])\.json|files/(?:provenance\.json|[a-zA-Z0-9_-]+_(?:vel|ang)\.asc)", name), name
+                  assert name not in files and not stat.S_ISLNK(entry.external_attr >> 16)
+                  assert 0 < entry.file_size < 128 * 1024 * 1024
+                  files[name] = archive.read(entry)
+              assert len(files) == 12
+
+          def data(name):
+              return json.loads(files[name])
+
+          forecast = data("forecast.json")
+          assert forecast["weather_model"] == "hrrr" and forecast["status"] == "completed" and forecast["duration_hours"] == 3
+          assert abs(forecast["center_latitude"] - 39.798) < .015 and abs(forecast["center_longitude"] + 105.777) < .015
+          index = data("output.json")
+          assert index["forecast_id"] == forecast["id"]
+          listed = {"files/" + item["filename"]: item["size_bytes"] for item in index["files"]}
+          assert len(index["files"]) == 7 and listed == {name: len(content) for name, content in files.items() if name.startswith("files/")}
+          proof = data("files/provenance.json")
+          assert proof["forecast_id"] == forecast["id"] and proof["model"] == "HRRR"
+          assert proof["wind_components_unit"] == "m/s" and proof["solver"]["output_speed_units"] == "mph"
+          assert proof["solver"]["mesh_resolution_m"] > 0 and proof["solver"]["output_wind_height_m"] == forecast["output_wind_height"]
+          execution = proof["execution"]
+          assert str(execution["workflow_run"]) == "47977324974"
+          assert len(proof["timesteps"]) == len(execution["timesteps"]) == 3
+          assert "sha256:" in execution["image"]
+          speed_hashes = {hashlib.sha256(content).hexdigest() for name, content in files.items() if name.endswith("_vel.asc")}
+          angle_hashes = {hashlib.sha256(content).hexdigest() for name, content in files.items() if name.endswith("_ang.asc")}
+          assert sum(name.endswith("_vel.asc") for name in files) == sum(name.endswith("_ang.asc") for name in files) == 3
+          dimensions = set()
+          for hour, (forcing, evidence) in enumerate(zip(proof["timesteps"], execution["timesteps"])):
+              field = data(f"wind-{hour}.json")
+              valid = datetime.fromisoformat(field["valid_time"])
+              assert valid == datetime.fromisoformat(forecast["forecast_start"]) + timedelta(hours=hour)
+              assert valid == datetime.fromisoformat(forcing["valid_time"]) == datetime.fromisoformat(evidence["valid_time"])
+              assert valid == datetime.fromisoformat(forcing["analysis_time"]) + timedelta(hours=forcing["forecast_hour"])
+              assert field["forecast_id"] == forecast["id"] and field["timestep_index"] == hour and field["timestep_count"] == 3
+              width, height = field["width"], field["height"]
+              dimensions.add((width, height))
+              assert width > 0 and height > 0 and width * height == len(field["u"]) == len(field["v"])
+              assert all(math.isfinite(n) for component in ("u", "v") for n in field[component])
+              if execution["hourly_output_directories"]:
+                  assert evidence["vel_sha256"] in speed_hashes and evidence["ang_sha256"] in angle_hashes
+          assert len(dimensions) == 1
+          for name, content in files.items():
+              path = target / name
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_bytes(content)
+          print(f"Verified {len(files)} files, three UTC hours and {dimensions.pop()} grid cells per timestep.")
+          PY
+      - name: Commit the verified files on a new data branch
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = dd969270b36bf3c541b1b03ce5e05a9a8045e77d
+          git switch -c data/berthoud-pass-run-47977324974
+          git add -f -- frontend/demo/berthoud-pass
+          test "$(git diff --cached --name-only | wc -l)" -eq 12
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Add verified three-hour Berthoud Pass forecast' -m 'WindNinja run 47977324974, artifact 16131700043. ZIP SHA-256 05d3728dd3c0cb0afc5e972cde07b17d4eab6c17305345bb81b7edfc59dad731.'
+          git push origin HEAD:refs/heads/data/berthoud-pass-run-47977324974
