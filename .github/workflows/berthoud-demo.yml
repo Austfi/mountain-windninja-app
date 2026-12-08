@@ -29,6 +29,7 @@ jobs:
     timeout-minutes: 90
     env:
       SOLVER_IMAGE: ghcr.io/austfi/mountain-windninja:3.12.2-herbie.3
+      DATABASE_URL: postgresql+psycopg2://windninja:windninja@127.0.0.1:5432/windninja
       PIP_NO_CACHE_DIR: 1
     steps:
       - uses: actions/checkout@v4
@@ -45,9 +46,9 @@ jobs:
           docker image inspect --format '{{index .RepoDigests 0}}' "$SOLVER_IMAGE"
       - name: Run and export three forecast hours
         run: |
+          (cd backend && alembic upgrade head)
           (
             cd backend
-            alembic upgrade head
             exec python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
           ) > "$RUNNER_TEMP/api.log" 2>&1 &
           server_pid=$!
