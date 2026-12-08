@@ -1,8 +1,10 @@
 """Exercise the release build over HTTP in two Chromium WebGL viewports."""
 
+import contextlib
 import hashlib
 import io
 import json
+import os
 import re
 import struct
 import sys
@@ -18,6 +20,8 @@ from playwright.sync_api import expect, sync_playwright
 OUT = Path("results")
 OUT.mkdir(exist_ok=True)
 DEMO = "/demo/berthoud-pass/"
+PREVIEW = "https://mountainwindninja--berthoud-demo-p6b49ycc.web.app"
+FRONTEND = Path(sys.argv[1])
 VIEWPORTS = [("desktop", 1440, 900), ("mobile", 390, 844)]
 
 # Resium publishes the native viewer via React refs. Read that existing ref in
@@ -70,7 +74,7 @@ def get_render(canvas, label, mode):
 
 
 def download_files(page, base):
-    items = page.request.get(base+DEMO+"output.json").json()["files"]
+    items = page.request.get(base+DEMO+"output.json",max_redirects=0).json()["files"]
     sizes = {item["filename"]: item["size_bytes"] for item in items}
     assert len(sizes) == 7
     recorded = {}
@@ -95,9 +99,9 @@ def download_files(page, base):
 
 def terrain_asset(page, base):
     path = base+DEMO+"terrain/"
-    metadata = page.request.get(path+"metadata.json")
-    height = page.request.get(path+"height.i16")
-    relief = page.request.get(path+"relief.jpg")
+    metadata = page.request.get(path+"metadata.json",max_redirects=0)
+    height = page.request.get(path+"height.i16",max_redirects=0)
+    relief = page.request.get(path+"relief.jpg",max_redirects=0)
     assert metadata.ok and height.ok and relief.ok
     data = height.body()
     assert len(data) == 513 * 513 * 2
@@ -112,14 +116,15 @@ def terrain_asset(page, base):
 def check(browser, label, width, height, base):
     context = browser.new_context(viewport={"width":width,"height":height},
                                   is_mobile=label=="mobile", has_touch=label=="mobile",
-                                  device_scale_factor=1, accept_downloads=True)
+                                  device_scale_factor=1, accept_downloads=True, service_workers="block")
+    origin = urlsplit(base)
     external = set()
     page_errors = []
     site_errors = []
     assets = set()
     def intercept(route):
         url = urlsplit(route.request.url)
-        if url.scheme in ("http","https") and url.hostname != "127.0.0.1":
+        if url.scheme in ("http","https") and (url.scheme, url.netloc) != (origin.scheme, origin.netloc):
             external.add(url.hostname)
             route.abort()
         else:
@@ -135,7 +140,7 @@ def check(browser, label, width, height, base):
             site_errors.append([res.status,path])
     page.on("response",response)
     page.on("pageerror",lambda err: page_errors.append(type(err).__name__))
-    report={"device":label}
+    report={"device":label, "origin":base}
     try:
         page.goto(base, wait_until="domcontentloaded")
         expect(page).to_have_url(base+"/forecasts/berthoud-pass")
@@ -145,6 +150,17 @@ def check(browser, label, width, height, base):
         expect(canvas).to_be_visible()
         assert canvas.evaluate("c => Boolean(c.getContext('webgl2'))")
         report["asset"] = terrain_asset(page, base)
+        # A new channel release can retain the same URL. Confirm the forecast
+        # and packaged terrain on that origin match the pinned source tree.
+        hashes = {}
+        for name in ("forecast.json", "wind-0.json", "wind-1.json", "wind-2.json", "output.json",
+                     "files/provenance.json", "terrain/metadata.json", "terrain/height.i16", "terrain/relief.jpg"):
+            response = page.request.get(base+DEMO+name, max_redirects=0)
+            assert response.ok, name
+            checksum = hashlib.sha256(response.body()).hexdigest()
+            assert checksum == hashlib.sha256((FRONTEND/DEMO.strip("/")/name).read_bytes()).hexdigest(), name
+            hashes[name] = checksum
+        report["pinned_files"] = hashes
         for index, hour in enumerate(("04:00", "05:00", "06:00")):
             if index: page.get_by_role("button",name="Next timestep").click()
             expect(page.get_by_text(re.compile(hour+r"\s+UTC")).first).to_be_visible()
@@ -198,7 +214,7 @@ def check(browser, label, width, height, base):
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self,*args,**kw):
-        super().__init__(*args,directory=sys.argv[1],**kw)
+        super().__init__(*args,directory=str(FRONTEND/"dist-demo"),**kw)
 
     def do_GET(self):
         if urlsplit(self.path).path == "/forecasts/berthoud-pass": self.path="/index.html"
@@ -207,12 +223,25 @@ class Handler(SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args): pass
 
 
-with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server, sync_playwright() as pw:
-    threading.Thread(target=server.serve_forever,daemon=True).start()
+@contextlib.contextmanager
+def test_origin():
+    preview = os.environ.get("PREVIEW_URL", "")
+    if preview:
+        if preview != PREVIEW:
+            raise ValueError("Unknown Firebase preview origin")
+        yield preview
+        return
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+
+
+with test_origin() as base, sync_playwright() as pw:
     browser=pw.chromium.launch(args=["--use-gl=angle","--use-angle=swiftshader",
                                       "--enable-unsafe-swiftshader","--enable-webgl","--ignore-gpu-blocklist"])
-    base=f"http://127.0.0.1:{server.server_port}"
     results=[check(browser,*device,base) for device in VIEWPORTS]
     browser.close()
-    server.shutdown()
     sys.exit(0 if all(results) else 1)

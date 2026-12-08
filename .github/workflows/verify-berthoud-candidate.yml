@@ -17,7 +17,12 @@ jobs:
         name: Resolve the pinned source
         shell: bash
         run: |
-          read -r candidate < ci/berthoud-candidate.sha
+          mapfile -t request < ci/berthoud-candidate.sha
+          (( ${#request[@]} >= 1 && ${#request[@]} <= 2 ))
+          candidate="${request[0]}"
+          preview="${request[1]:-}"
+          [[ -z "$preview" || "$preview" == 'https://mountainwindninja--berthoud-demo-p6b49ycc.web.app' ]]
+          echo "preview=$preview" >> "$GITHUB_OUTPUT"
           [[ "$candidate" =~ ^[0-9a-f]{40}$ ]]
           echo "sha=$candidate" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
@@ -26,11 +31,13 @@ jobs:
           ref: ${{ steps.candidate.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-node@v4
+        if: steps.candidate.outputs.preview == ''
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: candidate/frontend/package-lock.json
       - name: Build the pinned demo without a Cesium ion token
+        if: steps.candidate.outputs.preview == ''
         working-directory: candidate/frontend
         run: |
           npm ci --no-audit --no-fund
@@ -40,7 +47,10 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install playwright==1.56.0 pillow
       - run: python -m playwright install --with-deps chromium
-      - run: python ci/verify_candidate.py candidate/frontend/dist-demo
+      - name: Test the selected release
+        env:
+          PREVIEW_URL: ${{ steps.candidate.outputs.preview }}
+        run: python ci/verify_candidate.py candidate/frontend
       - name: Show the accepted map thumbnail
         if: success()
         run: |
