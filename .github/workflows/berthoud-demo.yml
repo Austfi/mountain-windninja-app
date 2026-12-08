@@ -70,6 +70,35 @@ jobs:
               *) jq -r '.error_message // .status' <<< "$record"; exit 1 ;;
             esac
           done
+          # The mass solver may reuse the same output basename for every config.
+          # Re-run each original hourly config into its own directory if that happened.
+          out="backend/data/output/$id"
+          shopt -s nullglob
+          grids=("$out"/*_vel.asc)
+          if [[ ${#grids[@]} != 3 ]]; then
+            configs=("$out"/windninja_*.cfg)
+            [[ ${#configs[@]} == 3 ]]
+            scratch="backend/data/demo-export/$id"
+            mkdir -p "$scratch/original"
+            original=("$out"/*_vel.asc "$out"/*_ang.asc)
+            if (( ${#original[@]} )); then mv -- "${original[@]}" "$scratch/original/"; fi
+            for cfg in "${configs[@]}"; do
+              stem=$(basename "$cfg" .cfg)
+              hour=${stem#windninja_}
+              dst="$scratch/$hour"
+              container_dir="/data/demo-export/$id/$hour"
+              mkdir -p "$dst"
+              sed "s|^output_path = .*|output_path = $container_dir|" "$cfg" > "$dst/run.cfg"
+              docker run --rm -v "$PWD/backend/data:/data" "$SOLVER_IMAGE" bash -lc 'source /opt/openfoam9/etc/bashrc 2>/dev/null || true; exec WindNinja_cli "$1"' bash "$container_dir/run.cfg"
+              vel=("$dst"/*_vel.asc)
+              [[ ${#vel[@]} == 1 ]]
+              angle=${vel[0]%_vel.asc}_ang.asc
+              [[ -s "$angle" && -s "${vel[0]}" ]]
+              cp "${vel[0]}" "$out/berthoud_${hour}_vel.asc"
+              cp "$angle" "$out/berthoud_${hour}_ang.asc"
+            done
+          fi
+          sha256sum "$out"/*_vel.asc "$out"/*_ang.asc
           python scripts/export_berthoud_demo.py "$id"
       - name: Save the forecast for review
         uses: actions/upload-artifact@v4
