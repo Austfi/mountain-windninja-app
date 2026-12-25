@@ -15,15 +15,18 @@ function utm(lon,lat) {
   ];
 }
 
-export function checkRun(d) {
+export function checkRun(d,expected="mass_conservation") {
   const finiteArray=(a,min,max)=>Array.isArray(a)&&a.length===10000&&a.every(x=>Number.isFinite(x)&&x>=min&&x<=max);
   const date=s=>typeof s==='string'&&s.endsWith('Z')&&Number.isFinite(Date.parse(s));
-  if(!d || d.replay || d.crs!=='EPSG:32613'||d.width!==100||d.height!==100||
+  if(!d || d.replay!==false || d.windninja_version!=='4.0.0' ||
+    !['mass_conservation','momentum'].includes(expected)||d.solver!==expected||
+    !(d.vegetation==='landfire_2025'||(expected==='mass_conservation'&&d.vegetation==='trees'))||
+    d.crs!=='EPSG:32613'||d.width!==100||d.height!==100||
     d.height_m!==10||d.resolution_m!==100||d.wind_units!=='m/s'||d.row_order!=='north-to-south'||
-    !Number.isFinite(d.x0)||!Number.isFinite(d.y0)||d.model!=='HRRR'||d.solver!=='mass_conservation'||
+    !Number.isFinite(d.x0)||!Number.isFinite(d.y0)||d.model!=='HRRR'||
     !date(d.cycle)||!date(d.generated_at)||Date.parse(d.generated_at)<Date.parse(d.cycle)||
     !finiteArray(d.elevation,1800,4600)||!Array.isArray(d.hours)||d.hours.length!==6||
-    d.hours.some((h,i)=>!date(h.valid_time)||!Number.isInteger(h.lead)||h.lead<1||
+    d.hours.some((h,i)=>!date(h.valid_time)||!Number.isInteger(h.lead)||h.lead<1||h.lead>18||
       Date.parse(h.valid_time)!==Date.parse(d.cycle)+h.lead*3600000||
       (i>0&&d.hours[i-1].lead+1!==h.lead)||!finiteArray(h.u,-180,180)||!finiteArray(h.v,-180,180))) {
     throw new Error('The forecast failed its grid or time checks.');
@@ -39,8 +42,8 @@ function sample(values,w,h,x,y){
   return (values[a]*(1-fx)+values[a+1]*fx)*(1-fy)+(values[a+w]*(1-fx)+values[a+w+1]*fx)*fy;
 }
 
-export function prepare(d) {
-  checkRun(d);
+export function prepare(d,expected="mass_conservation") {
+  checkRun(d,expected);
   let lon=-106.101, lat=39.474;
   for(let i=0;i<4;i++){
     const [x,y]=utm(lon,lat);
@@ -73,7 +76,7 @@ export function prepare(d) {
   const fields=d.hours.map((h,timestep_index)=>{
     const u=regrid(h.u),v=regrid(h.v);
     const magnitudes=u.map((x,i)=>Math.hypot(x,v[i]));
-    const raster={forecast_id:d.generated_at,timestep_index,timestep_count:d.hours.length,
+    const raster={forecast_id:d.solver+"-"+d.generated_at,timestep_index,timestep_count:d.hours.length,
       valid_time:h.valid_time,width,height,bounds,u,v,
       speed_min:Math.min(...magnitudes),speed_max:Math.max(...magnitudes)};
     return {raster,particles:{...raster,u:southFirst(u),v:southFirst(v)}};

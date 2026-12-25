@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import re
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit, urlencode
 from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageChops
@@ -139,12 +139,17 @@ def check_fallback(page, report):
     expect(link).to_be_visible()
     url = link.evaluate("a => a.href")
     assert url == page.locator("#map-link").evaluate("a => a.href")
-    assert url.rstrip("/") == "https://austfi.github.io/breckenridge-wind", url
+    assert url == "https://austfi.github.io/breckenridge-wind/?solver=" + report["choice"], url
     report["fallback_url"] = url
 
 
 def run(browser, url, label, width, height, directory):
     mobile = label != "desktop"
+    # Desktop opens the unqualified mass URL. A phone deep link selects momentum.
+    choice = "momentum" if mobile else "mass"
+    q = urlencode({"solver": choice}) if mobile else ""
+    url = urlsplit(url)._replace(query=q, fragment="").geturl()
+    expected = "momentum" if mobile else "mass_conservation"
     context = browser.new_context(
         viewport={"width": width, "height": height}, device_scale_factor=1,
         is_mobile=mobile, has_touch=mobile, timezone_id="UTC", service_workers="block",
@@ -160,7 +165,7 @@ def run(browser, url, label, width, height, directory):
             times=1,
         )
     page.set_default_timeout(60_000)
-    report = dict(device=label, tested_at=datetime.now(UTC).isoformat(), viewport=[width, height])
+    report = dict(device=label, choice=choice, tested_at=datetime.now(UTC).isoformat(), viewport=[width, height])
     errors = []
     warnings = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
@@ -187,13 +192,30 @@ def run(browser, url, label, width, height, directory):
     try:
         response = page.goto(url, wait_until="domcontentloaded")
         assert response and response.ok, f"Could not load {url}: {response}"
+        expect(page.locator("#solvers a[aria-current]")).to_have_count(1)
+        expect(page.locator("#" + choice)).to_have_attribute("aria-current","page")
+        expect(page.locator("#map-link")).to_have_attribute(
+            "href", "https://austfi.github.io/breckenridge-wind/?solver=" + choice
+        )
         if label == "fallback":
             check_fallback(page, report)
         else:
             check_particles(page, mobile, output, report)
             assert forecasts, "Missing live forecast response"
-            run_data = forecasts[0].json()
-            report["data_host"] = urlsplit(forecasts[0].url).hostname
+            run_data = forecasts[-1].json()
+            host = urlsplit(forecasts[-1].url)
+            report["data_host"] = host.hostname
+            report["solver"] = run_data["solver"]
+            report["surface"] = run_data.get("vegetation")
+            assert run_data["solver"] == expected
+            assert host.path.endswith("/momentum/latest.json") == mobile
+            assert run_data.get("vegetation") == "landfire_2025"
+            expect(page.locator("#surface")).to_contain_text("LANDFIRE 2025")
+            for target in ["mass", "momentum"]:
+                link = page.locator("#" + target).evaluate("a=>a.href")
+                query = parse_qs(urlsplit(link).query)
+                assert query["solver"] == [target]
+                assert query["valid"] == [run_data["hours"][-1]["valid_time"]]
             if simulate:
                 assert report.get("transient_fetch_errors"), "Outage was not simulated"
             assert not run_data["replay"] and len(run_data["hours"]) == report["hours"]

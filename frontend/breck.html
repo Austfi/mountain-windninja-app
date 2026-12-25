@@ -22,6 +22,13 @@ p{margin:5px 0} .title{padding:17px 0 13px}
 #state{font-size:13px;color:#07685e;font-weight:700}
 #state.warn,#warning{color:#8c4016}
 #warning{margin:0 0 12px}
+#solvers{display:flex;gap:4px;max-width:400px;margin:0 0 12px;padding:3px;border:1px solid #d5dfde;background:#fff;border-radius:11px}
+#solvers a{display:grid;place-items:center;flex:1;min-height:38px;padding:2px 6px;border-radius:8px;text-decoration:none;font-size:14px;font-weight:650;color:#15534e}
+#solvers a[aria-current]{background:#0b635b;color:#fff}
+#solvers a:hover:not([aria-current]){background:#e0efeb}
+#fallback{gap:10px;justify-items:center}
+#fallback a{margin-top:0}
+#reason{max-width:44ch}
 .scene{background:#0b202b;border-radius:14px;overflow:hidden;position:relative;box-shadow:0 3px 14px #112e3715}
 #viewer{height:clamp(365px,60dvh,675px);width:100%;position:relative}
 #viewer .cesium-widget canvas{touch-action:none}
@@ -58,8 +65,12 @@ footer{font-size:13px;color:#4e656c;padding-bottom:32px;max-width:94ch}
 <main>
   <div class="title">
     <div class="flex"><h1>Breckenridge · 3D wind</h1><span id="state" role="status">Loading</span></div>
-    <p class="sub">Experimental · 10 m above ground · 100 m model grid</p>
+    <p class="sub">Experimental · 10 m model height · 100 m grid</p>
   </div>
+  <nav id="solvers" aria-label="WindNinja solver">
+    <a id="mass" href="?solver=mass">Mass</a>
+    <a id="momentum" href="?solver=momentum">Momentum</a>
+  </nav>
   <p id="warning" role="status" hidden></p>
   <div class="scene">
     <div id="viewer" aria-label="Breckenridge terrain and animated wind"></div>
@@ -67,7 +78,7 @@ footer{font-size:13px;color:#4e656c;padding-bottom:32px;max-width:94ch}
     <button id="reset" hidden>Reset view</button>
     <div class="legend"><strong>Wind speed · mph</strong><div><div class="gradient"></div><span class="ticks"><span>0</span><span>10</span><span>20</span><span>30</span><span>40</span><span>50+</span></span></div></div>
     <div id="loading">Loading terrain and wind…</div>
-    <div id="fallback" hidden role="alert"><div id="reason">The 3D view requires WebGL 2. Try the mobile map for the same forecast.</div><a href="https://austfi.github.io/breckenridge-wind/">Open the 2D wind map</a></div>
+    <div id="fallback" hidden role="alert"><div id="reason">The 3D view requires WebGL 2. Try the mobile map for the same forecast.</div><button id="retry" hidden>Retry forecast</button><a id="fallback-link" href="https://austfi.github.io/breckenridge-wind/">Open the 2D wind map</a></div>
   </div>
   <section id="controls" class="controls" hidden>
     <div class="flex"><strong id="valid" aria-live="polite"></strong><span id="lead"></span></div>
@@ -77,16 +88,26 @@ footer{font-size:13px;color:#4e656c;padding-bottom:32px;max-width:94ch}
   <footer>
     <p id="version"></p>
     <p>Colors follow terrain. The moving particles show horizontal flow on a single plane above the peaks so ridges do not hide them. Their height and animation speed are illustrative. Use the 2D map for point values.</p>
-    <p>USGS 3DEP terrain · NOAA HRRR · WindNinja mass conservation with uniform tree roughness. Forecasts exclude gusts. Check observations and official forecasts before field decisions.</p>
+    <p id="surface"></p>
+    <p id="physics"></p>
+    <p>USGS 3DEP terrain · NOAA HRRR. Forecasts exclude gusts. Check observations and official forecasts before field decisions.</p>
     <p><a id="provenance" hidden>Run metadata</a> · <a href="https://github.com/dave42299/mountain-windninja-app">David’s Mountain WindNinja app</a> · <a href="./notices.txt">Software notices</a></p>
   </footer>
 </main>
 <script>
+  // Links remain usable even if the WebGL bundle fails to load.
+  const chosen = new URLSearchParams(location.search).get("solver")==="momentum"?"momentum":"mass";
+  document.getElementById(chosen).setAttribute("aria-current","page");
+  const back = "https://austfi.github.io/breckenridge-wind/?solver="+chosen;
+  document.getElementById("map-link").href=back;
+  document.getElementById("fallback-link").href=back;
+  document.getElementById("retry").onclick=()=>location.reload();
   window.breckFail = function(message){
     document.getElementById("loading").hidden=true;
     document.getElementById("fallback").hidden=false;
     document.getElementById("reason").textContent=message;
     document.getElementById("state").textContent="Unavailable";
+    document.getElementById("state").classList.add("warn");
     document.getElementById("controls").hidden=true;
     document.getElementById("viewer").dataset.ready="false";
   };

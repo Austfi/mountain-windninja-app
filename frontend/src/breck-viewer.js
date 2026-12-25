@@ -10,7 +10,12 @@ import { createDefaultWindVisualizationSettings } from "@/lib/wind-visualization
 import { renderWindSpeedRaster } from "@/lib/wind-speed-raster";
 import { prepare, checkRun } from "./breck-grid.js";
 
-const url="https://raw.githubusercontent.com/Austfi/mountain_windninja/breck-wind-data/latest.json";
+const search=new URLSearchParams(location.search);
+const momentum=search.get("solver")==="momentum";
+const solver=momentum?"momentum":"mass_conservation";
+const label=momentum?"Momentum":"Mass";
+const prefix=momentum?"momentum/":"";
+const url="https://raw.githubusercontent.com/Austfi/mountain_windninja/breck-wind-data/"+prefix+"latest.json";
 const $=id=>document.getElementById(id);
 const root=createRoot($('overlay'));
 const zone=options=>new Intl.DateTimeFormat('en-US',{timeZone:'America/Denver',...options});
@@ -37,6 +42,7 @@ function status(){
   $('state').textContent=state;
   $('state').classList.toggle('warn',state!=='Current');
   const warnings=[];
+  if(run.vegetation!=='landfire_2025')warnings.push('Showing an earlier mass run that predates the LANDFIRE upgrade.');
   if(state==='Check time')warnings.push('The forecast is ahead of the device clock.');
   if(state==='Expired')warnings.push('This run has ended. Showing the last available forecast.');
   if(state==='Stale')warnings.push('The HRRR cycle is over four hours old.');
@@ -191,6 +197,13 @@ function display(i,provider){
   viewer.imageryLayers.addImageryProvider(provider);
   const h=run.hours[i];
   $('valid').textContent=mt(h.valid_time);
+  // Keep the selected hour when it exists in the other complete model run.
+  for(const id of ['mass','momentum']){
+    const link=new URL(location.href);
+    link.searchParams.set('solver',id);
+    link.searchParams.set('valid',h.valid_time);
+    $(id).href=link.href;
+  }
   $('lead').textContent='HRRR +'+h.lead+' h';
   Array.from($('times').children).forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
   drawParticles();
@@ -203,9 +216,11 @@ async function changeStep(i){
   }catch{fail('Could not render this forecast hour.');}
 }
 async function mount(next){
-  const g=prepare(next);
+  const g=prepare(next,solver);
   const future=next.hours.findIndex(h=>Date.parse(h.valid_time)>=Date.now());
-  const i=future===-1?next.hours.length-1:future;
+  const requested=run?run.hours[selected].valid_time:search.get('valid');
+  const same=next.hours.findIndex(h=>h.valid_time===requested);
+  const i=same!==-1?same:future===-1?next.hours.length-1:future;
   const provider=await imagery(g,i);
   if(failed)return;
   ++switchId;
@@ -225,18 +240,36 @@ async function mount(next){
     b.onclick=()=>changeStep(j);
     return b;
   }));
-  $('version').textContent=(run.windninja_version?'WindNinja '+run.windninja_version+' · ':'')+'HRRR '+run.cycle.slice(11,13)+'Z · Initialized '+mt(run.cycle)+' · Generated '+mt(run.generated_at);
+  $('surface').textContent=run.vegetation==='landfire_2025'
+    ?'LANDFIRE 2025 supplies 30 m canopy cover, height and fuel types. Seasonal snow burial is not included.'
+    :'Earlier surface inputs apply to this run. See the run metadata for details.';
+  $('physics').textContent=momentum
+    ?'Momentum uses an HRRR-averaged inlet. Where 10 m is below the first resolved layer, the model uses a local profile above vegetation. Otherwise it samples above terrain.'
+    :'Mass conservation uses spatial HRRR winds and reports wind 10 m above the modeled vegetation or other surface elements.';
+  $('version').textContent=label+' · '+(run.windninja_version?'WindNinja '+run.windninja_version+' · ':'')+'HRRR '+run.cycle.slice(11,13)+'Z · Initialized '+mt(run.cycle)+' · Generated '+mt(run.generated_at);
   const link=$('provenance');
   link.hidden=true;
   // Keep the metadata attached to the run that is actually displayed.
   if(metadataURL)URL.revokeObjectURL(metadataURL);
   const nextMeta=new URL('files/provenance.json',url);
   nextMeta.searchParams.set('t',String(Math.floor(Date.now()/300000)));
-  forecastJSON(nextMeta,obj=>obj).then(meta=>{
-    if(!meta||meta.generated_at!==run.generated_at||meta.cycle!==run.cycle)return;
+  forecastJSON(nextMeta,meta=>{
+    if(!meta||meta.solver!==solver||meta.generated_at!==next.generated_at||
+       meta.cycle!==next.cycle||meta.vegetation!==next.vegetation||
+       !Array.isArray(meta.hours)||meta.hours.length!==next.hours.length||
+       meta.hours.some((h,j)=>h.valid_time!==next.hours[j].valid_time))throw Error('Unmatched metadata');
+    return meta;
+  }).then(meta=>{
+    if(run!==next)return;
+    if(momentum){
+      const audited=meta.ground_model==='breck-wall-v1'&&meta.hours.every(h=>
+        Array.isArray(h.ground_wall)&&h.ground_wall.some(w=>w.method==='breck-wall-v1'&&w.faces>0));
+      if(audited)$('physics').textContent+=' A custom OpenFOAM wall function applies local roughness to each ground face.';
+      else if(meta.ground_model==='native-mean')$('physics').textContent+=' This run uses the native domain-mean ground roughness.';
+    }
     metadataURL=URL.createObjectURL(new Blob([JSON.stringify(meta,null,2)],{type:'application/json'}));
     link.href=metadataURL;
-    link.download='breckenridge-'+run.cycle.slice(0,13).replaceAll('-','')+'Z.json';
+    link.download='breckenridge-'+label.toLowerCase()+'-'+run.cycle.slice(0,13).replaceAll('-','')+'Z.json';
     link.hidden=false;
   }).catch(()=>{});
   display(i,provider);
@@ -249,7 +282,7 @@ async function forecastJSON(source,validate){
   const attempts=[raw];
   if(raw.hostname==='raw.githubusercontent.com'){
     const path=raw.pathname.split('/breck-wind-data/')[1];
-    if(path==='latest.json'||path==='files/provenance.json'){
+    if(path===prefix+'latest.json'||path===prefix+'files/provenance.json'){
       const api=new URL(path,route);
       api.searchParams.set('ref','breck-wind-data');
       const retry=new URL(raw);
@@ -281,7 +314,7 @@ async function load(){
     const source=new URL(url);
     source.searchParams.set('t',String(Math.floor(Date.now()/300000)));
     const fresh=await forecastJSON(source,obj=>{
-      const candidate=checkRun(obj);
+      const candidate=checkRun(obj,solver);
       if(run&&(candidate.cycle<run.cycle||candidate.generated_at<run.generated_at))throw Error('Outdated snapshot');
       return candidate;
     });
@@ -289,7 +322,10 @@ async function load(){
     lastFailed=false;
   }catch(error){
     console.warn('3D forecast:',error);
-    if(!run)fail('The latest complete forecast could not be opened. Try the 2D wind map.');
+    if(!run){
+      $('retry').hidden=false;
+      fail('A complete '+label.toLowerCase()+' run is unavailable. Retry or select '+(momentum?'Mass':'Momentum')+' above.');
+    }
     else if(!viewer||frame.dataset.ready!=='true')fail('The 3D wind layer could not start. Try the 2D wind map.');
     else lastFailed=true;
   }finally{
