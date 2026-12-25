@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#102e37">
+<title>Breckenridge 3D wind · Mountain WindNinja</title>
+<script>
+  window.CESIUM_BASE_URL = new URL("./cesium/",document.baseURI).href;
+</script>
+<style>
+*{box-sizing:border-box} body{margin:0;background:#f2f6f4;color:#102e37;font:15px/1.45 system-ui,-apple-system,sans-serif}
+[hidden]{display:none!important}
+header{background:#102e37;color:#fff}
+main,.mast{max-width:1130px;padding:0 clamp(12px,3vw,32px);margin:auto}
+.flex,.mast,.legend{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.mast{min-height:58px;font-weight:670}
+a{color:#006b60;text-underline-offset:3px}header a{color:#adf0db;font-size:14px}
+h1{font-size:clamp(24px,4vw,32px);line-height:1.15;letter-spacing:-.85px;margin:0}
+p{margin:5px 0} .title{padding:17px 0 13px}
+.sub{color:#516972;font-size:13px}
+#state{font-size:13px;color:#07685e;font-weight:700}
+#state.warn,#warning{color:#8c4016}
+#warning{margin:0 0 12px}
+.scene{background:#0b202b;border-radius:14px;overflow:hidden;position:relative;box-shadow:0 3px 14px #112e3715}
+#viewer{height:clamp(365px,60dvh,675px);width:100%;position:relative}
+#viewer .cesium-widget canvas{touch-action:none}
+#overlay{display:none}
+#reset{position:absolute;top:11px;right:11px;z-index:3}
+#loading,#fallback{position:absolute;inset:0;display:grid;place-content:center;text-align:center;font-weight:560;padding:22px;z-index:5;background:#0b202b;color:#fff}
+#fallback a{color:#a7edda;margin-top:10px}
+.controls{padding:13px 16px;background:white;border:1px solid #dae3e1;border-radius:14px;margin:12px 0}
+button{font:inherit;font-weight:640;color:#102e37;background:#fff;min-height:42px;font-size:14px;padding:0 13px;cursor:pointer;border:1px solid #dbe4e1;border-radius:8px;touch-action:manipulation}
+button[aria-pressed=true]{background:#0b635b;color:#fff;border-color:#0b635b}
+button:hover{border-color:#006b60}
+button:focus-visible,a:focus-visible{outline:3px solid #d67917;outline-offset:2px}
+#times{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin:10px 0 0}
+.legend{color:#fff;padding:9px 16px;font-size:12px;gap:14px;background:#102e37}
+.gradient{height:8px;border-radius:3px;background:linear-gradient(to right,#3b82f6,#22d3ee,#22c55e,#eab308,#f97316,#ef4444)}
+.legend div{flex:1;max-width:440px}.ticks{display:flex;justify-content:space-between;letter-spacing:.1px}
+footer{font-size:13px;color:#4e656c;padding-bottom:32px;max-width:94ch}
+#valid{font-size:16px}#lead{font-size:13px;color:#526c73}
+@media(max-width:600px){
+ .mast{font-size:14px}header a{font-size:13px}
+ .title{padding:15px 0 10px}h1{font-size:22px}#viewer{height:clamp(355px,53dvh,580px)}
+ .sub{font-size:12px}.controls{padding:12px}
+ #times{grid-template-columns:repeat(3,minmax(0,1fr))} #valid{font-size:14px}
+ .legend{padding:8px 12px;gap:12px;font-size:11px}
+}
+</style>
+</head>
+<body>
+<header><div class="mast"><span>Mountain WindNinja</span><a id="map-link" href="https://austfi.github.io/breckenridge-wind/">← 2D wind map</a></div></header>
+<main>
+  <div class="title">
+    <div class="flex"><h1>Breckenridge · 3D wind</h1><span id="state" role="status">Loading</span></div>
+    <p class="sub">Experimental · 10 m above ground · 100 m model grid</p>
+  </div>
+  <p id="warning" role="status" hidden></p>
+  <div class="scene">
+    <div id="viewer" aria-label="Breckenridge terrain and animated wind"></div>
+    <div id="overlay"></div>
+    <button id="reset" hidden>Reset view</button>
+    <div class="legend"><strong>Wind speed · mph</strong><div><div class="gradient"></div><span class="ticks"><span>0</span><span>10</span><span>20</span><span>30</span><span>40</span><span>50+</span></span></div></div>
+    <div id="loading">Loading terrain and wind…</div>
+    <div id="fallback" hidden role="alert"><div id="reason">The 3D view requires WebGL 2. Try the mobile map for the same forecast.</div><a href="https://austfi.github.io/breckenridge-wind/">Open the 2D wind map</a></div>
+  </div>
+  <section id="controls" class="controls" hidden>
+    <div class="flex"><strong id="valid" aria-live="polite"></strong><span id="lead"></span></div>
+    <div id="times" aria-label="Select forecast hour"></div>
+    <div class="flex" style="margin-top:10px"><span class="sub">Drag to pan. Pinch to zoom. Use two fingers or Ctrl + drag to tilt.</span><button id="motion" aria-pressed="true">Pause</button></div>
+  </section>
+  <footer>
+    <p id="version"></p>
+    <p>Colors follow terrain. The moving particles show horizontal flow on a single plane above the peaks so ridges do not hide them. Their height and animation speed are illustrative. Use the 2D map for point values.</p>
+    <p>USGS 3DEP terrain · NOAA HRRR · WindNinja mass conservation with uniform tree roughness. Forecasts exclude gusts. Check observations and official forecasts before field decisions.</p>
+    <p><a id="provenance" hidden>Run metadata</a> · <a href="https://github.com/dave42299/mountain-windninja-app">David’s Mountain WindNinja app</a> · <a href="./notices.txt">Software notices</a></p>
+  </footer>
+</main>
+<script>
+  window.breckFail = function(message){
+    document.getElementById("loading").hidden=true;
+    document.getElementById("fallback").hidden=false;
+    document.getElementById("reason").textContent=message;
+    document.getElementById("state").textContent="Unavailable";
+    document.getElementById("controls").hidden=true;
+    document.getElementById("viewer").dataset.ready="false";
+  };
+  window.breckTimeout=setTimeout(function(){
+    if(document.getElementById("viewer").dataset.ready!=="true")
+      window.breckFail("The 3D view is taking too long to load. The lightweight map is available below.");
+  }, 50000);
+</script>
+<script type="module" src="./src/breck-viewer.js"></script>
+</body>
+</html>

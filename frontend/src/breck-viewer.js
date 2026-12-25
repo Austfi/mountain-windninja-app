@@ -1,0 +1,243 @@
+import { createElement } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Cartesian3, Color, CustomHeightmapTerrainProvider, GeographicTilingScheme,
+  HeadingPitchRange, Math as CMath, Matrix4, Rectangle, SingleTileImageryProvider, Viewer,
+} from "cesium";
+import "cesium/Build/Cesium/Widgets/widgets.css";
+import WindOverlay from "@/components/WindOverlay";
+import { createDefaultWindVisualizationSettings } from "@/lib/wind-visualization-settings";
+import { renderWindSpeedRaster } from "@/lib/wind-speed-raster";
+import { prepare, checkRun } from "./breck-grid.js";
+
+const url="https://raw.githubusercontent.com/Austfi/mountain_windninja/breck-wind-data/latest.json";
+const $=id=>document.getElementById(id);
+const root=createRoot($('overlay'));
+const zone=options=>new Intl.DateTimeFormat('en-US',{timeZone:'America/Denver',...options});
+const time=zone({month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+const short=zone({hour:'numeric'});
+const mt=iso=>time.format(Date.parse(iso));
+const frame=$('viewer');
+let run,grid,settings,viewer,baseCount,selected=0,motion=true,inFlight=false,failed=false;
+let switchId=0, lastFailed=false, metadataURL;
+
+function fail(message){
+  if(failed)return;
+  failed=true;
+  clearTimeout(window.breckTimeout);
+  window.breckFail(message);
+  if(viewer&&!viewer.isDestroyed())viewer.useDefaultRenderLoop=false;
+}
+function status(){
+  if(!run||failed)return;
+  const now=Date.now();
+  const state=Date.parse(run.generated_at)>now+300000?'Check time'
+    :now>Date.parse(run.hours.at(-1).valid_time)?'Expired'
+    :now-Date.parse(run.cycle)>14400000?'Stale':lastFailed?'Offline':'Current';
+  $('state').textContent=state;
+  $('state').classList.toggle('warn',state!=='Current');
+  const warnings=[];
+  if(state==='Check time')warnings.push('The forecast is ahead of the device clock.');
+  if(state==='Expired')warnings.push('This run has ended. Showing the last available forecast.');
+  if(state==='Stale')warnings.push('The HRRR cycle is over four hours old.');
+  if(lastFailed)warnings.push('The most recent refresh failed. Showing the last complete run.');
+  $('warning').textContent=warnings.join(' ');
+  $('warning').hidden=!warnings.length;
+}
+
+function terrain(g){
+  const scheme=new GeographicTilingScheme();
+  const size=33;
+  return new CustomHeightmapTerrainProvider({
+    tilingScheme:scheme,width:size,height:size,credit:'USGS 3DEP',
+    callback(x,y,level){
+      const tile=scheme.tileXYToNativeRectangle(x,y,level);
+      const result=new Float32Array(size*size);
+      for(let row=0;row<size;row++){
+        const lat=CMath.lerp(tile.north,tile.south,row/(size-1));
+        for(let col=0;col<size;col++){
+          const lon=CMath.lerp(tile.west,tile.east,col/(size-1));
+          result[row*size+col]=g.elevationAt(lon,lat);
+        }
+      }
+      return result;
+    },
+  });
+}
+function rectangle(g){
+  const {west,south,east,north}=g.bounds;
+  return Rectangle.fromDegrees(west,south,east,north);
+}
+function reset(){
+  const target=Cartesian3.fromDegrees(grid.lon,grid.lat,grid.centerZ);
+  const aspect=frame.clientWidth/frame.clientHeight;
+  const range=11600*Math.max(1,Math.min(1.95,aspect));
+  viewer.camera.lookAt(target,new HeadingPitchRange(0,CMath.toRadians(-72),range));
+  viewer.camera.lookAtTransform(Matrix4.IDENTITY);
+}
+function setup(){
+  viewer=new Viewer(frame,{
+    terrainProvider:terrain(grid),baseLayer:false,timeline:false,animation:false,homeButton:false,
+    sceneModePicker:false,baseLayerPicker:false,geocoder:false,navigationHelpButton:false,
+    fullscreenButton:false,infoBox:false,selectionIndicator:false,scene3DOnly:true,
+    skyBox:false,skyAtmosphere:false,showRenderLoopErrors:false,requestRenderMode:false,
+  });
+  viewer.scene.backgroundColor=Color.fromCssColorString('#0b202b');
+  const globe=viewer.scene.globe;
+  globe.showGroundAtmosphere=false;
+  globe.depthTestAgainstTerrain=true;
+  globe.cartographicLimitRectangle=rectangle(grid);
+  globe.baseColor=Color.fromCssColorString('#445964');
+  globe.maximumScreenSpaceError=1.6;
+  viewer.scene.screenSpaceCameraController.maximumZoomDistance=48000;
+  reset();
+  baseCount=viewer.scene.primitives.length;
+  viewer.scene.renderError.addEventListener((_,error)=>{
+    console.warn('Cesium render:',error);
+    fail('This device could not draw the 3D wind layer. Try the same forecast in 2D.');
+  });
+  viewer.canvas.addEventListener('webglcontextlost',()=>fail('The 3D graphics context was lost. Reopen the page or switch to the 2D map.'));
+  let stable=0;
+  viewer.scene.postRender.addEventListener(()=>{
+    if(failed)return;
+    const count=viewer.scene.primitives.length-baseCount;
+    frame.dataset.particles=String(count);
+    frame.dataset.terrain=globe.tilesLoaded?'ready':'busy';
+    if(count>=4&&viewer.imageryLayers.length&&++stable>=2&&frame.dataset.ready!=='true'){
+      frame.dataset.ready='true';
+      clearTimeout(window.breckTimeout);
+      $('loading').hidden=true;
+      $('fallback').hidden=true;
+      $('reset').hidden=false;
+      $('controls').hidden=false;
+    }
+  });
+  $('reset').onclick=reset;
+  $('motion').onclick=()=>{
+    motion=!motion;
+    $('motion').setAttribute('aria-pressed',String(motion));
+    $('motion').textContent=motion?'Pause':'Play';
+    drawParticles();
+  };
+}
+
+// Use the application's color mapping, fixed across all six hours. Composite
+// it with hillshade before draping so the particles alone own scene primitives.
+async function imagery(g,i){
+  const {width:w,height:h,elevation:z}=g;
+  const wash=renderWindSpeedRaster({...g.fields[i].raster,speed_min:0,speed_max:50*.44704},1);
+  const ctx=wash.getContext('2d'),pixels=ctx.getImageData(0,0,w,h);
+  const value=(x,y)=>z[Math.min(h-1,Math.max(0,y))*w+Math.min(w-1,Math.max(0,x))];
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const dx=(value(x+1,y)-value(x-1,y))/80,dy=(value(x,y+1)-value(x,y-1))/80;
+    const relief=.57+.42*(.5*dx+.5*dy+.707)/Math.hypot(dx,dy,1);
+    const idx=4*(y*w+x);
+    for(let k=0;k<3;k++)pixels.data[idx+k]=relief*(20+pixels.data[idx+k]*.85);
+    pixels.data[idx+3]=255;
+  }
+  ctx.putImageData(pixels,0,0);
+  return SingleTileImageryProvider.fromUrl(wash.toDataURL('image/png'),{rectangle:rectangle(g)});
+}
+function drawParticles(){
+  const windData=grid.fields[selected].particles;
+  root.render(createElement(WindOverlay,{
+    viewer,windData,settings,visible:motion,particleHeight:run.height_m,
+  }));
+}
+function display(i,provider){
+  selected=i;
+  viewer.imageryLayers.removeAll();
+  viewer.imageryLayers.addImageryProvider(provider);
+  const h=run.hours[i];
+  $('valid').textContent=mt(h.valid_time);
+  $('lead').textContent='HRRR +'+h.lead+' h';
+  Array.from($('times').children).forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
+  drawParticles();
+}
+async function changeStep(i){
+  const ticket=++switchId;
+  try{
+    const source=await imagery(grid,i);
+    if(ticket===switchId&&!failed)display(i,source);
+  }catch{fail('Could not render this forecast hour.');}
+}
+async function mount(next){
+  const g=prepare(next);
+  const future=next.hours.findIndex(h=>Date.parse(h.valid_time)>=Date.now());
+  const i=future===-1?next.hours.length-1:future;
+  const provider=await imagery(g,i);
+  if(failed)return;
+  ++switchId;
+  const replace=viewer&&(run.x0!==next.x0||run.y0!==next.y0||run.elevation.some((z,k)=>z!==next.elevation[k]));
+  // The GPU overlay caches the center height by bounds. A DEM change needs
+  // a fresh viewer even if the nominal geographical extents are unchanged.
+  if(replace){location.reload();return;}
+  run=next;grid=g;
+  settings={...createDefaultWindVisualizationSettings().particles,visualLiftM:g.lift};
+  if(matchMedia('(max-width: 640px)').matches)settings.particleAmount=10;
+  if(!viewer)setup();
+  $('times').replaceChildren(...run.hours.map((h,j)=>{
+    const b=document.createElement('button');
+    b.textContent=short.format(Date.parse(h.valid_time));
+    b.title=mt(h.valid_time);
+    b.onclick=()=>changeStep(j);
+    return b;
+  }));
+  $('version').textContent=(run.windninja_version?'WindNinja '+run.windninja_version+' · ':'')+'HRRR '+run.cycle.slice(11,13)+'Z · Initialized '+mt(run.cycle)+' · Generated '+mt(run.generated_at);
+  const link=$('provenance');
+  link.hidden=true;
+  // Keep the metadata attached to the run that is actually displayed.
+  if(metadataURL)URL.revokeObjectURL(metadataURL);
+  const nextMeta=new URL('files/provenance.json',url);
+  nextMeta.searchParams.set('t',String(Math.floor(Date.now()/300000)));
+  fetch(nextMeta,{credentials:'omit',cache:'no-store'}).then(r=>r.ok?r.json():null).then(meta=>{
+    if(!meta||meta.generated_at!==run.generated_at||meta.cycle!==run.cycle)return;
+    metadataURL=URL.createObjectURL(new Blob([JSON.stringify(meta,null,2)],{type:'application/json'}));
+    link.href=metadataURL;
+    link.download='breckenridge-'+run.cycle.slice(0,13).replaceAll('-','')+'Z.json';
+    link.hidden=false;
+  }).catch(()=>{});
+  display(i,provider);
+}
+async function load(){
+  if(inFlight||failed)return;
+  inFlight=true;
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
+  try{
+    const source=new URL(url);
+    source.searchParams.set('t',String(Math.floor(Date.now()/300000)));
+    const response=await fetch(source,{signal:controller.signal,cache:'no-store',credentials:'omit'});
+    if(!response.ok)throw Error('Forecast HTTP '+response.status);
+    const fresh=checkRun(await response.json());
+    if(run&&(fresh.cycle<run.cycle||fresh.generated_at<run.generated_at))throw Error('Outdated snapshot');
+    if(!run||run.generated_at!==fresh.generated_at||run.cycle!==fresh.cycle)await mount(fresh);
+    lastFailed=false;
+  }catch(error){
+    console.warn('3D forecast:',error);
+    if(!run)fail('The latest complete forecast could not be opened. Try the 2D wind map.');
+    else if(!viewer||frame.dataset.ready!=='true')fail('The 3D wind layer could not start. Try the 2D wind map.');
+    else lastFailed=true;
+  }finally{
+    inFlight=false;
+    clearTimeout(timer);
+    status();
+  }
+}
+window.addEventListener('unhandledrejection',()=>fail('Could not initialize the 3D wind display. Try the 2D map.'));
+window.addEventListener('error',()=>fail('The 3D view stopped responding. The 2D forecast is still available.'));
+function canRender3D(){
+  try {
+    const gl=document.createElement('canvas').getContext('webgl2');
+    if(!gl)return false;
+    const supported=Boolean(gl.getExtension('EXT_color_buffer_float'));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return supported;
+  }catch{return false;}
+}
+if(!canRender3D())fail('3D particles need WebGL 2 with floating-point support. The 2D wind map works without it.');
+else {
+  load();
+  setInterval(status,60000);
+  setInterval(()=>{if(!document.hidden)load();},300000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){status();load();}});
+}
