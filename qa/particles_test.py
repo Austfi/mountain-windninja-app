@@ -150,6 +150,15 @@ def run(browser, url, label, width, height, directory):
         is_mobile=mobile, has_touch=mobile, timezone_id="UTC", service_workers="block",
     )
     page = context.new_page()
+    # Simulate a transient outage on the first mobile load in staging.
+    # A real response from the published forecast is still mandatory.
+    simulate = label == "mobile" and urlsplit(url).hostname == "127.0.0.1"
+    if simulate:
+        page.route(
+            "https://raw.githubusercontent.com/**/latest.json*",
+            lambda route: route.fulfill(status=503, headers={"Access-Control-Allow-Origin": "*"}),
+            times=1,
+        )
     page.set_default_timeout(60_000)
     report = dict(device=label, tested_at=datetime.now(UTC).isoformat(), viewport=[width, height])
     errors = []
@@ -161,7 +170,13 @@ def run(browser, url, label, width, height, directory):
 
     def console(msg):
         if msg.type == "error" and not msg.location.get("url", "").endswith("favicon.ico"):
-            errors.append(msg.text[:500])
+            resource = msg.location.get("url", "")
+            if "Failed to load resource" in msg.text and urlsplit(resource).path.endswith(
+                ("/latest.json", "/provenance.json")
+            ):
+                report.setdefault("transient_fetch_errors", []).append(msg.text[:100])
+            else:
+                errors.append(msg.text[:500])
         elif msg.type == "warning" and len(warnings) < 5:
             warnings.append(msg.text[:300])
 
@@ -178,6 +193,9 @@ def run(browser, url, label, width, height, directory):
             check_particles(page, mobile, output, report)
             assert forecasts, "Missing live forecast response"
             run_data = forecasts[0].json()
+            report["data_host"] = urlsplit(forecasts[0].url).hostname
+            if simulate:
+                assert report.get("transient_fetch_errors"), "Outage was not simulated"
             assert not run_data["replay"] and len(run_data["hours"]) == report["hours"]
             if run_data.get("windninja_version"):
                 assert run_data["windninja_version"] in report["version"]

@@ -216,7 +216,7 @@ async function mount(next){
   run=next;grid=g;
   settings={...createDefaultWindVisualizationSettings().particles,visualLiftM:g.lift,
     particleAmount:matchMedia('(max-width: 640px)').matches?5:7,
-    trailWidthMin:1,trailWidthMax:3,trailLengthMin:1,trailLengthMax:2};
+    trailWidthMin:2,trailWidthMax:4,trailLengthMin:1,trailLengthMax:2};
   if(!viewer)setup();
   $('times').replaceChildren(...run.hours.map((h,j)=>{
     const b=document.createElement('button');
@@ -232,7 +232,7 @@ async function mount(next){
   if(metadataURL)URL.revokeObjectURL(metadataURL);
   const nextMeta=new URL('files/provenance.json',url);
   nextMeta.searchParams.set('t',String(Math.floor(Date.now()/300000)));
-  fetch(nextMeta,{credentials:'omit',cache:'no-store'}).then(r=>r.ok?r.json():null).then(meta=>{
+  forecastJSON(nextMeta,obj=>obj).then(meta=>{
     if(!meta||meta.generated_at!==run.generated_at||meta.cycle!==run.cycle)return;
     metadataURL=URL.createObjectURL(new Blob([JSON.stringify(meta,null,2)],{type:'application/json'}));
     link.href=metadataURL;
@@ -241,17 +241,50 @@ async function mount(next){
   }).catch(()=>{});
   display(i,provider);
 }
+// Both URLs read the same published branch. Keep failed requests within a
+// short time budget and use an independent GitHub endpoint on transient errors.
+async function forecastJSON(source,validate){
+  const raw=new URL(source,location.href);
+  const route='https://api.github.com/repos/Austfi/mountain_windninja/contents/';
+  const attempts=[raw];
+  if(raw.hostname==='raw.githubusercontent.com'){
+    const path=raw.pathname.split('/breck-wind-data/')[1];
+    if(path==='latest.json'||path==='files/provenance.json'){
+      const api=new URL(path,route);
+      api.searchParams.set('ref','breck-wind-data');
+      const retry=new URL(raw);
+      retry.searchParams.set('retry',String(Math.floor(Date.now()/30000)));
+      attempts.push(api,retry);
+    }
+  }
+  let last;
+  for(const [n,endpoint] of attempts.entries()){
+    if(n)await new Promise(resolve=>setTimeout(resolve,n===1?250:1200));
+    const ctrl=new AbortController();
+    const timer=setTimeout(()=>ctrl.abort(),n?6000:7500);
+    try{
+      const headers=endpoint.hostname==='api.github.com'?{Accept:'application/vnd.github.raw+json'}:{};
+      const r=await fetch(endpoint,{cache:'no-store',credentials:'omit',headers,signal:ctrl.signal});
+      if(!r.ok)throw new Error('Forecast HTTP '+r.status);
+      const json=await r.json();
+      return validate(json);
+    }catch(error){
+      last=error;
+    }finally{clearTimeout(timer);}
+  }
+  throw last;
+}
 async function load(){
   if(inFlight||failed)return;
   inFlight=true;
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
   try{
     const source=new URL(url);
     source.searchParams.set('t',String(Math.floor(Date.now()/300000)));
-    const response=await fetch(source,{signal:controller.signal,cache:'no-store',credentials:'omit'});
-    if(!response.ok)throw Error('Forecast HTTP '+response.status);
-    const fresh=checkRun(await response.json());
-    if(run&&(fresh.cycle<run.cycle||fresh.generated_at<run.generated_at))throw Error('Outdated snapshot');
+    const fresh=await forecastJSON(source,obj=>{
+      const candidate=checkRun(obj);
+      if(run&&(candidate.cycle<run.cycle||candidate.generated_at<run.generated_at))throw Error('Outdated snapshot');
+      return candidate;
+    });
     if(!run||run.generated_at!==fresh.generated_at||run.cycle!==fresh.cycle)await mount(fresh);
     lastFailed=false;
   }catch(error){
@@ -261,7 +294,6 @@ async function load(){
     else lastFailed=true;
   }finally{
     inFlight=false;
-    clearTimeout(timer);
     status();
   }
 }
