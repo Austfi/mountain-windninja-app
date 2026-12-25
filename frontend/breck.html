@@ -26,6 +26,10 @@ p{margin:5px 0} .title{padding:17px 0 13px}
 #viewer{height:clamp(365px,60dvh,675px);width:100%;position:relative}
 #viewer .cesium-widget canvas{touch-action:none}
 #overlay{display:none}
+.mountain-label{position:absolute;pointer-events:none;white-space:nowrap;z-index:2;background:#0b2734db;color:#fff;font:650 11px/17px system-ui,sans-serif;border-radius:4px;padding:0 5px;transform:translate(calc(-100% - 7px),-50%)}
+.mountain-label.east{transform:translate(7px,-50%)}
+.mountain-label:after{content:"";position:absolute;right:-10px;top:5px;width:5px;height:5px;background:#0b2734;border:1px solid white;border-radius:50%}
+.mountain-label.east:after{left:-10px;right:auto}
 #reset{position:absolute;top:11px;right:11px;z-index:3}
 #loading,#fallback{position:absolute;inset:0;display:grid;place-content:center;text-align:center;font-weight:560;padding:22px;z-index:5;background:#0b202b;color:#fff}
 #fallback a{color:#a7edda;margin-top:10px}

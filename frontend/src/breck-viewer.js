@@ -71,9 +71,49 @@ function rectangle(g){
 function reset(){
   const target=Cartesian3.fromDegrees(grid.lon,grid.lat,grid.centerZ);
   const aspect=frame.clientWidth/frame.clientHeight;
-  const range=11600*Math.max(1,Math.min(1.95,aspect));
-  viewer.camera.lookAt(target,new HeadingPitchRange(0,CMath.toRadians(-72),range));
+  const range=10750*Math.max(1,Math.min(2.3,aspect));
+  viewer.camera.lookAt(target,new HeadingPitchRange(0,CMath.toRadians(-79),range));
   viewer.camera.lookAtTransform(Matrix4.IDENTITY);
+}
+// Use the same GNIS summits and resort landmarks as the point forecast.
+// Project the labels on the ground as the camera moves, keeping the top view legible.
+function addLandmarks(){
+  const refs=[
+    ['Peak 8',-106.1024771,39.4726985],
+    ['Peak 6',-106.1113257,39.4938263],
+    ['Peak 10',-106.1028199,39.4431594],
+    ['Vista Haus',-106.0843,39.4711,true],
+    ['Peak 7',-106.1052325,39.4784363],
+    ['Peak 9',-106.1049962,39.4515211],
+    ['Horseshoe Bowl',-106.0915,39.4753,true]
+  ].map(([name,lon,lat,right])=>{
+    const el=document.createElement('span');
+    el.className='mountain-label'+(right?' east':'');
+    el.textContent=name;
+    el.hidden=true;
+    frame.appendChild(el);
+    return {el,point:Cartesian3.fromDegrees(lon,lat,grid.elevationAt(lon,lat)+2),right};
+  });
+  let previous='';
+  viewer.scene.postRender.addEventListener(()=>{
+    const w=frame.clientWidth,h=frame.clientHeight;
+    const stamp=viewer.camera.viewMatrix.toString()+'/'+w+'/'+h;
+    if(stamp===previous)return;
+    previous=stamp;
+    const boxes=[];
+    for(const {el,point,right} of refs){
+      const pos=viewer.scene.cartesianToCanvasCoordinates(point);
+      if(!pos){el.hidden=true;continue;}
+      const x=Math.round(pos.x),y=Math.round(pos.y),width=el.textContent.length*6.8+12;
+      const a=right?x-3:x-width-9,b=right?x+width+9:x+3;
+      el.hidden=a<4||b>w-4||y<15||y>h-35||(y<70&&b>w-138)||
+        boxes.some(([left,end,py])=>a<end+3&&b>left-3&&Math.abs(y-py)<19);
+      if(!el.hidden){
+        boxes.push([a,b,y]);
+        el.style.left=x+'px';el.style.top=y+'px';
+      }
+    }
+  });
 }
 function setup(){
   viewer=new Viewer(frame,{
@@ -91,6 +131,7 @@ function setup(){
   globe.maximumScreenSpaceError=1.6;
   viewer.scene.screenSpaceCameraController.maximumZoomDistance=48000;
   reset();
+  addLandmarks();
   baseCount=viewer.scene.primitives.length;
   viewer.scene.renderError.addEventListener((_,error)=>{
     console.warn('Cesium render:',error);
@@ -173,8 +214,9 @@ async function mount(next){
   // a fresh viewer even if the nominal geographical extents are unchanged.
   if(replace){location.reload();return;}
   run=next;grid=g;
-  settings={...createDefaultWindVisualizationSettings().particles,visualLiftM:g.lift};
-  if(matchMedia('(max-width: 640px)').matches)settings.particleAmount=10;
+  settings={...createDefaultWindVisualizationSettings().particles,visualLiftM:g.lift,
+    particleAmount:matchMedia('(max-width: 640px)').matches?5:7,
+    trailWidthMin:1,trailWidthMax:3,trailLengthMin:1,trailLengthMax:2};
   if(!viewer)setup();
   $('times').replaceChildren(...run.hours.map((h,j)=>{
     const b=document.createElement('button');

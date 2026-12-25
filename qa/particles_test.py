@@ -88,6 +88,7 @@ def check_particles(page, mobile, output, report):
     expect(motion).to_have_attribute("aria-pressed", "true")
     canvas.scroll_into_view_if_needed()
     page.wait_for_selector('#viewer[data-terrain="ready"]')
+    expect(loc("#viewer .mountain-label:visible").filter(has_text="Peak 8")).to_be_visible()
     page.wait_for_timeout(1500)
     active = measure_motion(page, canvas, output, report)
     press(motion)
@@ -178,6 +179,8 @@ def run(browser, url, label, width, height, directory):
             assert forecasts, "Missing live forecast response"
             run_data = forecasts[0].json()
             assert not run_data["replay"] and len(run_data["hours"]) == report["hours"]
+            if run_data.get("windninja_version"):
+                assert run_data["windninja_version"] in report["version"]
             report["cycle"] = run_data["cycle"]
             report["generated_at"] = run_data["generated_at"]
             report["valid_times"] = [h["valid_time"] for h in run_data["hours"]]
